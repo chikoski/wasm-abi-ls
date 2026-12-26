@@ -40,6 +40,8 @@ pub struct AnalysisReport {
     pub core_module: Option<CoreModuleInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root_component: Option<ComponentNode>,
+    #[serde(default)]
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 impl AnalysisReport {
@@ -51,6 +53,7 @@ impl AnalysisReport {
             summary: ReportSummary::default(),
             core_module: Some(module),
             root_component: None,
+            diagnostics: Vec::new(),
         };
         report.recompute_summary();
         report
@@ -64,12 +67,13 @@ impl AnalysisReport {
             summary: ReportSummary::default(),
             core_module: None,
             root_component: Some(root),
+            diagnostics: Vec::new(),
         };
         report.recompute_summary();
         report
     }
 
-    /// Recomputes aggregate counts and flags from the current tree.
+    /// Recomputes aggregate counts and flags from the current tree and diagnostics.
     pub fn recompute_summary(&mut self) {
         let mut summary = ReportSummary::default();
         match (&self.core_module, &self.root_component) {
@@ -84,7 +88,29 @@ impl AnalysisReport {
             }
             (None, None) => {}
         }
+        summary.diagnostic_count = self.diagnostics.len();
+        for diag in &self.diagnostics {
+            match diag.severity {
+                DiagnosticSeverity::Error => summary.error_count += 1,
+                DiagnosticSeverity::Warning => summary.warning_count += 1,
+                DiagnosticSeverity::Info => summary.info_count += 1,
+            }
+        }
         self.summary = summary;
+    }
+
+    /// Returns true if any diagnostic has `Error` severity.
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Error)
+    }
+
+    /// Returns true if any diagnostic has `Warning` severity.
+    pub fn has_warnings(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == DiagnosticSeverity::Warning)
     }
 
     /// Returns references to all Core modules in deterministic traversal order.
@@ -176,6 +202,52 @@ pub struct ReportSummary {
     pub has_shared_memory: bool,
     pub has_memory64: bool,
     pub has_multi_memory: bool,
+    #[serde(default)]
+    pub diagnostic_count: usize,
+    #[serde(default)]
+    pub error_count: usize,
+    #[serde(default)]
+    pub warning_count: usize,
+    #[serde(default)]
+    pub info_count: usize,
+}
+
+/// Severity level for an ABI contract or compatibility diagnostic (Issue #16).
+///
+/// Variant order defines deterministic severity ordering: `Error < Warning < Info`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
+impl DiagnosticSeverity {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Info => "info",
+        }
+    }
+}
+
+impl fmt::Display for DiagnosticSeverity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Structured ABI contract or cross-module compatibility diagnostic (Issue #16).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnostic {
+    pub code: String,
+    pub severity: DiagnosticSeverity,
+    pub scope: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
 }
 
 /// Binary section location and size metadata.
