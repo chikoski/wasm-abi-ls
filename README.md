@@ -20,7 +20,7 @@
 
 Component に対してはネストしたサブ Component を再帰的にたどり、インスタンス化グラフとモジュール間の配線元を解決します。あわせて `canon lift` や `canon lower` をはじめとする Canonical ABI 操作、WIT インターフェースの境界区分、Core モジュールの役割分類、およびアダプタやシムを経由した論理的な WIT 依存関係を抽出します。
 
-カスタムセクションについては `producers` のツールチェーン情報と `target_features` の宣言値を読み取ります。これとは独立して、型定義や命令列から実際に観測された WebAssembly 機能を `observed_features` として記録します。さらに線形メモリ構成、スタックやアロケータの規約シンボル、ライフサイクル指標をまとめ、9 種類の診断コードで ABI 契約違反や不整合を検査します。
+カスタムセクションについては `producers` のツールチェーン情報と `target_features` の宣言値を読み取ります。これとは独立して、型定義や命令列から実際に観測された WebAssembly 機能を `observed_features` として記録します。観測対象は `simd128`、`bulk-memory`、`memory64`、`atomics`、`gc`、`exception-handling`、`tail-call` を含む 15 種類の機能です。さらに線形メモリ構成、スタックやアロケータの規約シンボル、ライフサイクル指標をまとめ、9 種類の診断コードで ABI 契約違反や不整合を検査します。
 
 ## ビルドとインストール
 
@@ -312,7 +312,7 @@ wasm-abi-ls --diagnostics --format json .tmp/fixtures/13-diag-cabi-contract/comp
 }
 ```
 
-上記の JSON 出力例は標準出力の内容と同一のキー構造を示しており、一部配列要素の改行のみ可読性のため詰めています。
+上記の JSON 出力例は標準出力の内容と同一のキー構造です。可読性のため、一部の配列要素とオブジェクトの改行のみ詰めています。
 
 ## CLI オプション
 
@@ -321,7 +321,7 @@ wasm-abi-ls --diagnostics --format json .tmp/fixtures/13-diag-cabi-contract/comp
 | オプション | 引数と既定値 | 説明 |
 | --- | --- | --- |
 | `--format` | `text` または `json`、既定値 `text` | 出力形式を選択します |
-| `-v`, `--verbose` | なし | 全 import と export の型シグネチャ、ABI 根拠、役割根拠、低レベルシンボル詳細、セクション一覧を展開します |
+| `-v`, `--verbose` | なし | Core モジュールの全 import・export シグネチャ、ABI 根拠、役割根拠、低レベルシンボル詳細、セクション一覧に加え、Component の `WIT interfaces` 項目シグネチャ、`Component imports`、`Component exports`、`Canonical ops` を展開します |
 | `--module` | `<SELECTOR>` | インデックス `0`、パス `component[0]/module[1]`、またはモジュール名で Core モジュールを絞り込みます |
 | `--color` | `auto`、`always`、`never`、既定値 `auto` | テキスト出力時の ANSI カラー制御を指定します |
 | `--hide-shims` | なし | 役割が `shim` と判定されたシムおよびトランポリンモジュールを非表示にします |
@@ -341,7 +341,7 @@ wasm-abi-ls --diagnostics --format json .tmp/fixtures/13-diag-cabi-contract/comp
 
 テキスト出力時の ANSI エスケープコードは `--color` の設定、標準出力が TTY かどうか、および環境変数 `NO_COLOR` に従って決まります。`--format json` を指定した場合は `--color` の設定にかかわらず ANSI カラーは出力されません。
 
-`--color auto` が指定されている場合、標準出力が TTY かつ `NO_COLOR` が無効なときのみカラー出力を行います。標準出力がパイプやリダイレクトなどの非 TTY の場合は自動的に無効になります。`NO_COLOR` は `no-color.org` 仕様に従い、環境変数が設定されていて空文字列でない場合にカラーを無効化します。未設定または空文字列 `NO_COLOR=""` の場合は無効化しません。
+`--color auto` が指定されている場合、標準出力が TTY かつ `NO_COLOR` が無効なときのみカラー出力を有効にします。標準出力がパイプやリダイレクトなどの非 TTY の場合は自動的に無効になります。`NO_COLOR` は `no-color.org` 仕様に従い、環境変数が設定されていて空文字列でない場合にカラーを無効化します。未設定または空文字列 `NO_COLOR=""` の場合は無効化しません。
 
 `--color always` は非 TTY 環境や `NO_COLOR` 設定時でも強制的に ANSI カラーを出力します。`--color never` は TTY 環境でも常に ANSI カラーを無効化します。
 
@@ -357,7 +357,7 @@ wasm-abi-ls --diagnostics --format json .tmp/fixtures/13-diag-cabi-contract/comp
 | `3` | Wasm 解析エラー | 不正マジックナンバー、セクション途中切断、破損バイナリなどのパース失敗 |
 | `4` | フィルタ一致なし | モジュールフィルタ適用後に残る Core モジュールが 0 件になった場合 |
 
-診断結果に `error` または `warning` が含まれていても、バイナリ解析と出力自体が成功すれば終了コードは `0` を返します。CI などで診断エラーの有無により処理を失敗させたい場合は、`--diagnostics --format json` の出力から `summary.error_count` を検査してください。なお、パイプ先が先に終了したときの `BrokenPipe` は異常終了とみなさず `0` で終了します。
+診断結果に `error` または `warning` が含まれていても、バイナリ解析と出力自体が成功すれば終了コードとして `0` を返します。また、`--only-warnings` により表示対象の診断が 0 件になっても終了コードは `0` です。終了コード `4` が返るのは、`--module` や `--abi` などのモジュール系フィルタ適用後に残る Core モジュールが 0 件になった場合のみです。CI などで診断エラーの有無により処理を失敗させたい場合は、`--diagnostics --format json` の出力から `summary.error_count` を検査してください。なお、パイプ先が先に終了したときの `BrokenPipe` は異常終了とみなさず `0` で終了します。
 
 ## JSON 出力構造
 
@@ -372,15 +372,15 @@ wasm-abi-ls --diagnostics --format json .tmp/fixtures/13-diag-cabi-contract/comp
 - `diagnostics`
 - `filter`
 
-`schema_version` は現在の出力スキーマ版を示す文字列 `"1.0"` です。`input_kind` は入力バイナリの種別を表し、Core モジュールでは `"core-module"`、Component では `"component"` になります。`file_size` には入力ファイル全体のバイト数が入ります。
+`schema_version` は現在の出力スキーマのバージョンを示す文字列 `"1.0"` です。`input_kind` は入力バイナリの種別を表し、Core モジュールでは `"core-module"`、Component では `"component"` になります。`file_size` には入力ファイル全体のバイト数が入ります。
 
 `summary` は解析対象全体の集計値オブジェクトです。`core_module_count`、`nested_component_count`、`has_multi_instantiation`、`has_shared_memory`、`has_memory64`、`has_multi_memory`、`diagnostic_count`、`error_count`、`warning_count`、`info_count` を保持します。フィルタが有効な場合、これらの集計値はフィルタ適用後のツリーと診断リストに基づいて再計算されます。
 
-`core_module` と `root_component` は排他的です。Core モジュール入力時は `core_module` のみが出力され、Component 入力時は `root_component` のみが出力されます。`core_module` にはセクション情報、型定義、import と export の型付きシグネチャ、`producers`、`declared_target_features`、`observed_features`、`abi_profiles`、`abi_evidence`、`execution_models`、`wit_interfaces`、`canonical_ops`、`role`、および `low_level_abi` が格納されます。`declared_target_features` と `observed_features` は空の場合に省略されます。
+`core_module` と `root_component` は排他的です。Core モジュール入力時は `core_module` のみが出力され、Component 入力時は `root_component` のみが出力されます。`core_module` にはセクション情報、型定義、import と export の型付きシグネチャ、`producers`、`declared_target_features`、`observed_features`、`abi_profiles`、`abi_evidence`、`execution_models`、`wit_interfaces`、`canonical_ops`、`role`、および `low_level_abi` が格納されます。`declared_target_features`、`observed_features`、および単体 Core モジュール時の `role` は空または未設定の場合に省略されます。
 
-`root_component` は再帰的な Component ツリーを表します。直下の `core_modules` と `nested_components` に加え、`imports`、`exports`、`wiring`、`canonical_ops`、`wit_interfaces`、`wit_mappings`、`logical_wit_relations`、`producers`、`declared_target_features` を持ちます。
+`root_component` は再帰的な Component ツリーを表します。`path`、`index`、`offset`、`byte_size`、`sections` に加え、直下の `core_modules` と `nested_components` を持ちます。さらに `imports`、`exports`、`wiring`、`canonical_ops`、`wit_interfaces`、`wit_mappings`、`logical_wit_relations`、`producers`、`declared_target_features` を格納します。`root_component` 上の `producers` と `declared_target_features` も空の場合に省略されます。
 
-`diagnostics` は検出された診断オブジェクトの配列です。各要素は `code`、`severity`、`scope`、`message`、および任意の `evidence` 配列を持ちます。`filter` は何らかのフィルタオプションが指定された場合のみ出力され、指定条件と `total_core_modules`、`matched_core_modules`、`hidden_shims`、`hidden_adapters`、`total_diagnostics`、`matched_diagnostics`、`hidden_info_diagnostics` を記録します。フィルタ未指定時は `filter` キー自体が省略されます。
+`diagnostics` は検出された診断オブジェクトの配列です。各要素は `code`、`severity`、`scope`、`message`、および `evidence` 配列を持ち、`evidence` は空の場合に省略されます。`filter` は何らかのフィルタオプションが指定された場合のみ出力され、指定条件と `total_core_modules`、`matched_core_modules`、`hidden_shims`、`hidden_adapters`、`total_diagnostics`、`matched_diagnostics`、`hidden_info_diagnostics` を記録します。フィルタ未指定時は `filter` キー自体が省略されます。
 
 `--diagnostics --format json` を指定した場合は診断専用エンベロープが出力されます。このモードでは `core_module` と `root_component` が省略され、`schema_version`、`input_kind`、`file_size`、`summary`、`diagnostics`、およびフィルタ有効時の `filter` のみが出力されます。
 
@@ -402,7 +402,7 @@ ABI プロファイルは Core モジュールの import と export に現れる
 
 `wasi-preview1` については誤判定を避けるため、`_start` や `_initialize` の export 単独では `wasi-preview1` と判定しません。`wasi_snapshot_preview1` などの import または `wasi_thread_start` の export が存在する場合に限り、`_start` と `_initialize` も根拠シンボルとして追加記録します。
 
-あわせて実行モデルとして `command`、`_initialize` による `reactor`、`start` セクションによる `start-section`、およびこれらを持たず通常の関数 export を持つ場合の `library` を分類します。
+あわせて実行モデルとして 4 種類を分類します。`_start` の export による `command`、`_initialize` の export による `reactor`、`start` セクションによる `start-section`、およびこれらを持たず通常の関数 export を持つ場合の `library` です。
 
 ### モジュール役割分類
 
@@ -417,9 +417,9 @@ Component に内包される各 Core モジュールは、配線グラフ、Cano
 
 次に `resource-helper` を判定します。Component 境界へ lift されておらずエントリポイントも持たないモジュールのうち、線形メモリを持たず流入配線がすべて Canonical ABI の `resource.*` 操作である場合、または入出力シンボルがリソースライフサイクル用組み込み名のみで構成される場合に `resource-helper` と分類します。
 
-続いて `shim` を判定します。エントリポイントを持たないモジュールのうち、言語プロデューサーを持たずに `$imports` テーブルと転送トランポリン関数を export する `wit-component` 生成シム、`$imports` テーブルをパッチする fixup モジュール、メモリと `cabi_realloc` のみを保持する Canonical ABI 用補助モジュール、およびメモリやグローバルを持たず関数転送のみを行う最小合成シムを `shim` と分類します。
+続いて `shim` を判定します。対象となるのはエントリポイントを持たず、言語プロデューサーも持たないモジュールです。具体的には、`$imports` テーブルと転送トランポリン関数を export する `wit-component` 生成シムや、`$imports` テーブルをパッチする fixup モジュールが該当します。これに加え、メモリと `cabi_realloc` のみを保持する Canonical ABI 用補助モジュールや、メモリとグローバルを持たず関数転送のみを行う最小合成シムも `shim` に分類します。
 
-上記 3 種類のいずれにも該当しないモジュールは安全な既定値として `user` に分類します。役割分類の各根拠には、構造やメタデータから一意に確定した `deterministic` と、命名や形状から推定した `heuristic` の確信度が付与されます。また、ユーザーモジュールが `adapter` や `shim` を経由してホストの WIT インターフェースを利用している場合、その論理的な対応関係が `logical_wit_relations` として追跡されます。
+上記 3 種類のいずれにも該当しないモジュールは安全な既定値として `user` に分類します。役割分類の各根拠には構造やメタデータから一意に確定した `deterministic` と、命名や形状から推定した `heuristic` の確信度が付与されます。また、ユーザーモジュールが `adapter` や `shim` を経由してホストの WIT インターフェースを利用している場合、その論理的な対応関係が `logical_wit_relations` として追跡されます。
 
 ## 診断コードリファレンス
 
@@ -452,9 +452,9 @@ Component に内包される各 Core モジュールは、配線グラフ、Cano
 
 Wasmtime、WasmEdge、JCO など特定ランタイムのバージョン別サポート状況やホスト実装固有の互換性マトリクスは判定対象外です。`wasm-abi-ls` は WebAssembly バイナリ自身が内包する ABI 構造、機能フラグ、およびモジュール間の整合性のみを報告します。
 
-解析はすべてバイナリ構造に対する静的な検査であり、コードの実行は行いません。そのためホスト側ランタイムが実行時に供給する実装の正しさ、関数テーブルの実行時書き換え、動的ロードされる別モジュールとの整合性は検証できません。また、Component 内のモジュール役割分類やアダプタサブタイプ推定の一部はシンボル名や構造に基づくヒューリスティック判定を含みます。
+解析はすべてバイナリ構造に対する静的な検査です。入力コードの実行は行いません。そのため、ホスト側ランタイムが実行時に供給する実装の正しさは検証できません。関数テーブルの実行時書き換えや、動的ロードされる別モジュールとの整合性も検査対象外です。また、Component 内のモジュール役割分類やアダプタサブタイプ推定の一部には、シンボル名や構造に基づくヒューリスティック判定が含まれます。
 
-前述のとおり、`error` 重大度の診断が検出された場合でも解析処理自体は成功とみなして終了コード `0` を返します。診断結果をゲート条件として扱う運用では、JSON 出力の `summary.error_count` や `diagnostics` を参照して呼び出し側で判定してください。
+前述のとおり、`error` 重大度の診断が検出された場合でも解析処理自体は成功とみなして終了コード `0` を返します。診断結果を合否判定の条件として扱う運用では、JSON 出力の `summary.error_count` や `diagnostics` を参照して呼び出し側で判定してください。
 
 ## 開発者ガイド
 
