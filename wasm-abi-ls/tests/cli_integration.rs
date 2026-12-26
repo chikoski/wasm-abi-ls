@@ -589,11 +589,11 @@ fn phase3_lowlevel_abi_and_section_summary_text_and_json() {
     let p = wasm.as_str();
 
     // Default text includes low-level memory, stack/allocator symbols, lifecycle, and observed features
-    cli_cmd()
+    let assert = cli_cmd()
         .args([p, "--color", "never"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Target features: none"))
+        .stdout(predicate::str::contains("Target features:"))
         .stdout(predicate::str::contains("Observed features:"))
         .stdout(predicate::str::contains("simd128"))
         .stdout(predicate::str::contains("Memory (2):"))
@@ -610,6 +610,15 @@ fn phase3_lowlevel_abi_and_section_summary_text_and_json() {
         .stdout(predicate::str::contains("_initialize"))
         .stdout(predicate::str::contains("indirect-table (4.. funcref)"))
         .stdout(predicate::str::contains("Section summary").not());
+
+    // Prebuilt `03` fixture has patched producers & target_features; raw WAT fallback has none.
+    if wasm._temp_dir.is_none() {
+        assert
+            .stdout(predicate::str::contains("+simd128"))
+            .stdout(predicate::str::contains("Producers:"));
+    } else {
+        assert.stdout(predicate::str::contains("Target features: none"));
+    }
 
     // --section-summary shows section names, sizes, and totals without --verbose
     cli_cmd()
