@@ -1,0 +1,18 @@
+[package]
+name = "wasm-abi-ls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wasm-abi-core = { path = "../wasm-abi-core" }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true
+predicates.workspace = true
+tempfile.workspace = true
+wat.workspace = true
+wasm-encoder.workspace = true

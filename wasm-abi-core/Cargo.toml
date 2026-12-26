@@ -1,0 +1,16 @@
+[package]
+name = "wasm-abi-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wasmparser.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+wat.workspace = true
+wasm-encoder.workspace = true
+tempfile.workspace = true
