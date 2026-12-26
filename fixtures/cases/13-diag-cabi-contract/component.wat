@@ -33,16 +33,16 @@
 
   (func (export "hello-utf8") (result string)
     (canon lift (core func $m0 "hello_utf8")
-      (memory $m0 "memory")
-      (realloc (func $m0 "real_realloc"))
+      (memory (core memory $m0 "memory"))
+      (realloc (core func $m0 "real_realloc"))
       string-encoding=utf8
     )
   )
 
   (func (export "hello-utf16") (result string)
     (canon lift (core func $m1 "hello_utf16")
-      (memory $m1 "memory")
-      (realloc (func $m1 "cabi_realloc"))
+      (memory (core memory $m1 "memory"))
+      (realloc (core func $m1 "cabi_realloc"))
       string-encoding=utf16
     )
   )

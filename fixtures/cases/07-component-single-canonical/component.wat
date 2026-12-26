@@ -52,8 +52,8 @@
   )
   (core instance $mem_inst (instantiate $mem_holder))
   (core func $lower_log (canon lower (func $log_write)
-    (memory $mem_inst "memory")
-    (realloc (func $mem_inst "cabi_realloc"))
+    (memory (core memory $mem_inst "memory"))
+    (realloc (core func $mem_inst "cabi_realloc"))
     string-encoding=utf8
   ))
 
@@ -73,9 +73,9 @@
 
   (func $greet (param "name" string) (result string)
     (canon lift (core func $inst "greet")
-      (memory $inst "memory")
-      (realloc (func $inst "cabi_realloc"))
-      (post-return (func $inst "cabi_post_greet"))
+      (memory (core memory $inst "memory"))
+      (realloc (core func $inst "cabi_realloc"))
+      (post-return (core func $inst "cabi_post_greet"))
       string-encoding=utf8
     )
   )

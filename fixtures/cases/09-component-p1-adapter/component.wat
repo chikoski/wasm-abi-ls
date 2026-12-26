@@ -54,8 +54,8 @@
 
   (core instance $mem_inst (instantiate $canon_mem))
   (core func $lower_stdout (canon lower (func $stdout_write)
-    (memory $mem_inst "memory")
-    (realloc (func $mem_inst "cabi_realloc"))
+    (memory (core memory $mem_inst "memory"))
+    (realloc (core func $mem_inst "cabi_realloc"))
     string-encoding=utf8
   ))
 

@@ -11,8 +11,8 @@
   (core instance $inst (instantiate $m))
   (func (export "greet") (result string)
     (canon lift (core func $inst "greet")
-      (memory $inst "memory")
-      (realloc (func $inst "cabi_realloc"))
+      (memory (core memory $inst "memory"))
+      (realloc (core func $inst "cabi_realloc"))
       string-encoding=utf8
     )
   )
