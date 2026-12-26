@@ -582,3 +582,456 @@ fn text_output_snapshot_stability_on_synthetic_core_module() {
         );
     }
 }
+
+#[test]
+fn phase3_lowlevel_abi_and_section_summary_text_and_json() {
+    let wasm = wat_fixture("03-core-reactor-lowlevel", "module.wasm", "module.wat");
+    let p = wasm.as_str();
+
+    // Default text includes low-level memory, stack/allocator symbols, lifecycle, and observed features
+    cli_cmd()
+        .args([p, "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Target features: none"))
+        .stdout(predicate::str::contains("Observed features:"))
+        .stdout(predicate::str::contains("simd128"))
+        .stdout(predicate::str::contains("Memory (2):"))
+        .stdout(predicate::str::contains(
+            "mem[0] memory32 1..4 (defined, export: memory)",
+        ))
+        .stdout(predicate::str::contains(
+            "mem[1] memory64 1..2 (defined, export: memory64)",
+        ))
+        .stdout(predicate::str::contains("Low-level symbols:"))
+        .stdout(predicate::str::contains("__stack_pointer"))
+        .stdout(predicate::str::contains("cabi_realloc"))
+        .stdout(predicate::str::contains("Lifecycle:"))
+        .stdout(predicate::str::contains("_initialize"))
+        .stdout(predicate::str::contains("indirect-table (4.. funcref)"))
+        .stdout(predicate::str::contains("Section summary").not());
+
+    // --section-summary shows section names, sizes, and totals without --verbose
+    cli_cmd()
+        .args([p, "--section-summary", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Section summary ("))
+        .stdout(predicate::str::contains("bytes total):"))
+        .stdout(predicate::str::contains("- memory:"))
+        .stdout(predicate::str::contains("- export:"))
+        .stdout(predicate::str::contains("Exports (").not());
+
+    // --verbose expands low-level symbol signatures and also includes section summary
+    cli_cmd()
+        .args([p, "--verbose", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "[stack] export global __stack_pointer : global (mut i32)",
+        ))
+        .stdout(predicate::str::contains(
+            "[allocator] export func cabi_realloc : (i32, i32, i32, i32) -> i32",
+        ))
+        .stdout(predicate::str::contains("Section summary ("));
+
+    // Component --section-summary shows component and core module section summaries
+    let comp = wat_fixture(
+        "07-component-single-canonical",
+        "component.wasm",
+        "component.wat",
+    );
+    cli_cmd()
+        .args([comp.as_str(), "--section-summary", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Section summary ("))
+        .stdout(predicate::str::contains("- core-module:"))
+        .stdout(predicate::str::contains("- canon:"));
+
+    // JSON output exposes low_level_abi, observed_features, and preserves Phase 1/2 fields
+    let json = run_json(&[p]);
+    assert_eq!(json["schema_version"], "1.0");
+    assert_eq!(json["input_kind"], "core-module");
+    assert_eq!(json["core_module"]["low_level_abi"]["memory"]["count"], 2);
+    assert_eq!(
+        json["core_module"]["low_level_abi"]["memory"]["has_memory64"],
+        true
+    );
+    assert_eq!(
+        json["core_module"]["low_level_abi"]["lifecycle"]["has_reactor_init"],
+        true
+    );
+    assert_eq!(
+        json["core_module"]["low_level_abi"]["lifecycle"]["has_indirect_function_table"],
+        true
+    );
+    assert!(
+        json["core_module"]["low_level_abi"]["stack_allocator"]["symbols"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 5
+    );
+    assert!(
+        json["core_module"]["observed_features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "simd128")
+    );
+    assert_eq!(json["summary"]["diagnostic_count"], 0);
+}
+
+#[test]
+fn phase3_stripped_module_and_producers_declared_vs_observed_features() {
+    use std::borrow::Cow;
+
+    // 1. Stripped fixture: no declared target_features or producers, observed features present
+    let stripped = wat_fixture("04-core-stripped-features", "module.wasm", "module.wat");
+    cli_cmd()
+        .args([stripped.as_str(), "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Target features: none"))
+        .stdout(predicate::str::contains(
+            "Observed features: bulk-memory, simd128",
+        ))
+        .stdout(predicate::str::contains("Producers:").not());
+
+    let stripped_json = run_json(&[stripped.as_str()]);
+    assert!(
+        stripped_json["core_module"]
+            .get("declared_target_features")
+            .is_none()
+    );
+    assert_eq!(
+        stripped_json["core_module"]["observed_features"],
+        serde_json::json!(["bulk-memory", "simd128"])
+    );
+
+    // 2. Synthetic binary with producers + conflicting target_features (-simd128 while executing v128.const)
+    let base_bytes = wat::parse_str(
+        r#"
+        (module
+          (func (export "simd_fn") (result i32)
+            v128.const i32x4 1 2 3 4
+            i32x4.extract_lane 0)
+        )
+        "#,
+    )
+    .expect("valid simd wat");
+
+    let mut prod_sec = wasm_encoder::ProducersSection::new();
+    let mut lang = wasm_encoder::ProducersField::new();
+    lang.value("Rust", "1.88.0");
+    prod_sec.field("language", &lang);
+    let mut tool = wasm_encoder::ProducersField::new();
+    tool.value("rustc", "1.88.0");
+    prod_sec.field("processed-by", &tool);
+
+    // Encode target_features payload: count=3, +bulk-memory, -simd128, =mutable-globals
+    let mut tf_payload = Vec::new();
+    tf_payload.push(3u8);
+    for (prefix, name) in [
+        (b'+', "bulk-memory"),
+        (b'-', "simd128"),
+        (b'=', "mutable-globals"),
+    ] {
+        tf_payload.push(prefix);
+        tf_payload.push(name.len() as u8);
+        tf_payload.extend_from_slice(name.as_bytes());
+    }
+
+    let mut extra = wasm_encoder::Module::new();
+    extra.section(&prod_sec);
+    extra.section(&wasm_encoder::CustomSection {
+        name: Cow::Borrowed("target_features"),
+        data: Cow::Borrowed(&tf_payload),
+    });
+    let extra_bytes = extra.finish();
+    // Append custom section bytes (skip 8-byte wasm header from `extra_bytes`)
+    let mut combined = base_bytes;
+    combined.extend_from_slice(&extra_bytes[8..]);
+
+    let temp_dir = temp_dir_in_repo();
+    let wasm_path = temp_dir.path().join("feat_conflict.wasm");
+    std::fs::write(&wasm_path, &combined).expect("write feat_conflict.wasm");
+    let p = path_str(&wasm_path);
+
+    // Default text shows Producers, Target features, Observed features separately, AND FEAT001 diagnostic
+    cli_cmd()
+        .args([p, "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[1 error]"))
+        .stdout(predicate::str::contains("Producers:"))
+        .stdout(predicate::str::contains("language: Rust=1.88.0"))
+        .stdout(predicate::str::contains("processed-by: rustc=1.88.0"))
+        .stdout(predicate::str::contains(
+            "Target features: +bulk-memory, -simd128, =mutable-globals",
+        ))
+        .stdout(predicate::str::contains("Observed features: simd128"))
+        .stdout(predicate::str::contains("Diagnostics (1: 1 error):"))
+        .stdout(predicate::str::contains("[error] FEAT001 (module[0]):"));
+
+    let json = run_json(&[p]);
+    assert_eq!(json["summary"]["diagnostic_count"], 1);
+    assert_eq!(json["summary"]["error_count"], 1);
+    assert_eq!(json["diagnostics"][0]["code"], "FEAT001");
+    assert_eq!(json["diagnostics"][0]["severity"], "error");
+    assert_eq!(
+        json["core_module"]["producers"][0]["entries"][0]["name"],
+        "Rust"
+    );
+    assert_eq!(
+        json["core_module"]["declared_target_features"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        json["core_module"]["observed_features"],
+        serde_json::json!(["simd128"])
+    );
+}
+
+#[test]
+fn phase3_diagnostics_mode_only_warnings_and_clean_input() {
+    // 1. Diagnostic-rich component: 13-diag-cabi-contract (ABI001 error, ABI002 warning, ABI003 warning)
+    let diag_cabi = wat_fixture("13-diag-cabi-contract", "component.wasm", "component.wat");
+    let p = diag_cabi.as_str();
+
+    // Default tree mode includes header badge, tree, and Diagnostics section
+    cli_cmd()
+        .args([p, "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[1 error, 2 warnings]"))
+        .stdout(predicate::str::contains("module[0]"))
+        .stdout(predicate::str::contains(
+            "Diagnostics (3: 1 error, 2 warnings):",
+        ))
+        .stdout(predicate::str::contains("[error] ABI001 (module[0]):"))
+        .stdout(predicate::str::contains("[warning] ABI002 (root):"))
+        .stdout(predicate::str::contains("[warning] ABI003 (module[0]):"))
+        .stdout(predicate::str::contains("evidence:"));
+
+    // --diagnostics focuses on header + diagnostics without full module tree
+    cli_cmd()
+        .args([p, "--diagnostics", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Component ("))
+        .stdout(predicate::str::contains(
+            "Diagnostics (3: 1 error, 2 warnings):",
+        ))
+        .stdout(predicate::str::contains("[error] ABI001"))
+        .stdout(predicate::str::contains("[warning] ABI002"))
+        .stdout(predicate::str::contains("[warning] ABI003"))
+        .stdout(predicate::str::contains("ABI:").not());
+
+    // --diagnostics --format json returns focused JSON envelope
+    let diag_json = run_json(&[p, "--diagnostics"]);
+    assert_eq!(diag_json["schema_version"], "1.0");
+    assert_eq!(diag_json["input_kind"], "component");
+    assert!(diag_json.get("root_component").is_none());
+    assert_eq!(diag_json["summary"]["diagnostic_count"], 3);
+    assert_eq!(diag_json["summary"]["error_count"], 1);
+    assert_eq!(diag_json["summary"]["warning_count"], 2);
+    assert_eq!(diag_json["diagnostics"].as_array().unwrap().len(), 3);
+
+    // --only-warnings reflects in FilterSummary and text Filter note
+    cli_cmd()
+        .args([p, "--diagnostics", "--only-warnings", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Filter: only-warnings"))
+        .stdout(predicate::str::contains("ABI001"))
+        .stdout(predicate::str::contains("ABI002"))
+        .stdout(predicate::str::contains("ABI003"));
+
+    let warn_json = run_json(&[p, "--only-warnings"]);
+    assert_eq!(warn_json["filter"]["only_warnings"], true);
+    assert_eq!(warn_json["filter"]["total_diagnostics"], 3);
+    assert_eq!(warn_json["filter"]["matched_diagnostics"], 3);
+    assert_eq!(warn_json["filter"]["hidden_info_diagnostics"], 0);
+    assert_eq!(warn_json["summary"]["diagnostic_count"], 3);
+
+    // 2. Other diagnostic fixtures (WASI001, MEM002, ADAPT001)
+    let skew = wat_fixture(
+        "14-diag-wasi-version-skew",
+        "component.wasm",
+        "component.wat",
+    );
+    cli_cmd()
+        .args([skew.as_str(), "--diagnostics", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[warning] WASI001"));
+
+    let mem_mismatch = wat_fixture(
+        "15-diag-lowlevel-mismatch",
+        "component.wasm",
+        "component.wat",
+    );
+    cli_cmd()
+        .args([mem_mismatch.as_str(), "--diagnostics", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[warning] MEM002"));
+
+    let p1_anom = wat_fixture(
+        "16-diag-p1-adapter-anomalies",
+        "component.wasm",
+        "component.wat",
+    );
+    cli_cmd()
+        .args([p1_anom.as_str(), "--diagnostics", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[warning] ADAPT001"));
+
+    // 3. Clean input with no diagnostics
+    let clean = wat_fixture(
+        "07-component-single-canonical",
+        "component.wasm",
+        "component.wat",
+    );
+    cli_cmd()
+        .args([clean.as_str(), "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Diagnostics").not());
+
+    cli_cmd()
+        .args([clean.as_str(), "--diagnostics", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Diagnostics: none"));
+
+    let clean_diag_json = run_json(&[clean.as_str(), "--diagnostics"]);
+    assert_eq!(clean_diag_json["summary"]["diagnostic_count"], 0);
+    assert_eq!(clean_diag_json["diagnostics"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn phase3_abi_filter_matches_prunes_and_preserves_exit_codes() {
+    // 1. Multi-profile Core module fixture
+    let profiles = wat_fixture("02-core-abi-profiles", "module.wasm", "module.wat");
+    for profile in [
+        "wasi-preview1",
+        "emscripten",
+        "wasm-bindgen",
+        "canonical-abi",
+    ] {
+        let json = run_json(&[profiles.as_str(), "--abi", profile]);
+        assert_eq!(json["filter"]["abi"], profile);
+        assert_eq!(json["filter"]["matched_core_modules"], 1);
+    }
+
+    // No match returns exit code 4 (matching --module / --interface)
+    let no_match = cli_cmd()
+        .args([profiles.as_str(), "--abi", "custom-core"])
+        .output()
+        .expect("command should run");
+    assert_eq!(no_match.status.code(), Some(4));
+    assert!(
+        String::from_utf8_lossy(&no_match.stderr).contains("--abi 'custom-core'"),
+        "stderr should report unmatched --abi: {}",
+        String::from_utf8_lossy(&no_match.stderr)
+    );
+
+    // Invalid --abi value returns clap usage error exit code 2
+    let invalid_arg = cli_cmd()
+        .args([profiles.as_str(), "--abi", "not-a-real-abi"])
+        .output()
+        .expect("command should run");
+    assert_eq!(invalid_arg.status.code(), Some(2));
+
+    // 2. Multi-module synthetic Component filtering by --abi
+    let comp_wat = r#"
+        (component
+          (core module $p1_mod
+            (import "wasi_snapshot_preview1" "proc_exit" (func (param i32)))
+            (func (export "_start") nop)
+          )
+          (core module $plain_mod
+            (func (export "add") (param i32 i32) (result i32)
+              local.get 0
+              local.get 1
+              i32.add)
+          )
+        )
+    "#;
+    let comp_bytes = wat::parse_str(comp_wat).expect("valid component wat");
+    let temp_dir = temp_dir_in_repo();
+    let comp_path = temp_dir.path().join("abi_filter_comp.wasm");
+    std::fs::write(&comp_path, &comp_bytes).expect("write abi_filter_comp.wasm");
+    let p = path_str(&comp_path);
+
+    let p1_json = run_json(&[p, "--abi", "wasi-preview1"]);
+    assert_eq!(p1_json["filter"]["abi"], "wasi-preview1");
+    assert_eq!(p1_json["filter"]["total_core_modules"], 2);
+    assert_eq!(p1_json["filter"]["matched_core_modules"], 1);
+    assert_eq!(
+        p1_json["root_component"]["core_modules"][0]["path"],
+        "module[0]"
+    );
+
+    cli_cmd()
+        .args([p, "--abi", "custom-core", "--color", "never"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Filter: abi=custom-core"))
+        .stdout(predicate::str::contains("module[1]"))
+        .stdout(predicate::str::contains("module[0]").not());
+}
+
+#[test]
+fn phase3_non_tty_and_no_color_suppress_ansi_escapes() {
+    let core = wat_fixture("01-core-all-entities", "module.wasm", "module.wat");
+    let diag = wat_fixture("13-diag-cabi-contract", "component.wasm", "component.wat");
+
+    // 1. Default auto mode on piped (non-TTY) stdout without NO_COLOR must suppress all ANSI escapes
+    cli_cmd()
+        .env_remove("NO_COLOR")
+        .arg(core.as_str())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\x1b[").not());
+
+    cli_cmd()
+        .env_remove("NO_COLOR")
+        .args([diag.as_str(), "--diagnostics"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[error] ABI001"))
+        .stdout(predicate::str::contains("\x1b[").not());
+
+    // 2. NO_COLOR=1 suppresses ANSI escapes in default auto mode
+    cli_cmd()
+        .env("NO_COLOR", "1")
+        .args([diag.as_str(), "--diagnostics", "--color", "auto"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\x1b[").not());
+
+    // 3. Empty NO_COLOR="" on non-TTY still suppresses ANSI escapes
+    cli_cmd()
+        .env("NO_COLOR", "")
+        .args([diag.as_str(), "--diagnostics", "--color", "auto"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\x1b[").not());
+
+    // 4. --color always emits ANSI escapes including red (31) for error and yellow (33) for warning
+    cli_cmd()
+        .env("NO_COLOR", "1")
+        .args([diag.as_str(), "--diagnostics", "--color", "always"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\x1b[31m[error]\x1b[0m"))
+        .stdout(predicate::str::contains("\x1b[33m[warning]\x1b[0m"));
+}

@@ -2,8 +2,10 @@ use std::fmt::Write;
 
 use wasm_abi_core::{
     AdapterSubtype, BoundaryScope, CanonicalOpInfo, CanonicalOptions, ComponentInstanceKind,
-    ComponentNode, CoreEntityRef, CoreInstanceKind, CoreModuleInfo, EvidenceConfidence,
-    LogicalWitRelation, ModuleRoleInfo, WiringGraph, WiringSource, WitInterfaceInfo,
+    ComponentNode, CoreEntityRef, CoreInstanceKind, CoreModuleInfo, Diagnostic, DiagnosticSeverity,
+    EvidenceConfidence, LifecycleProfile, LogicalWitRelation, LowLevelAbiProfile, MemoryEntry,
+    MemoryOrigin, ModuleRoleInfo, ProducersField, ReportSummary, SectionInfo, TargetFeature,
+    WiringGraph, WiringSource, WitInterfaceInfo,
 };
 
 use crate::filter::{FilterSummary, FilteredReport};
@@ -14,6 +16,8 @@ pub struct TextRenderOptions {
     pub verbose: bool,
     pub wiring: bool,
     pub color: bool,
+    pub diagnostics_only: bool,
+    pub section_summary: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -42,6 +46,10 @@ impl Style {
         self.paint("2", text)
     }
 
+    fn red(&self, text: &str) -> String {
+        self.paint("31", text)
+    }
+
     fn cyan(&self, text: &str) -> String {
         self.paint("36", text)
     }
@@ -63,7 +71,8 @@ impl Style {
     }
 }
 
-/// Renders the analysis report into a deterministic, human-readable hierarchical text tree.
+/// Renders the analysis report into a deterministic, human-readable hierarchical text tree
+/// (or a diagnostic-focused summary when `opts.diagnostics_only` is enabled).
 pub fn render_text(filtered: &FilteredReport, opts: TextRenderOptions) -> String {
     let mut out = String::new();
     let style = Style::new(opts.color);
@@ -75,9 +84,30 @@ pub fn render_text(filtered: &FilteredReport, opts: TextRenderOptions) -> String
         if !flags.is_empty() {
             let _ = write!(header, " {}", style.yellow(&flags));
         }
+        append_diagnostic_badge(&mut header, &report.summary, &style);
         let _ = writeln!(out, "{header}");
         render_filter_note(&mut out, filtered, &style);
-        render_core_module(&mut out, module, "", true, opts, &style);
+        if opts.diagnostics_only {
+            render_diagnostics_section(
+                &mut out,
+                &report.diagnostics,
+                &report.summary,
+                true,
+                &style,
+            );
+        } else {
+            render_core_module(&mut out, module, "", true, opts, &style);
+            if !report.diagnostics.is_empty() {
+                let _ = writeln!(out);
+                render_diagnostics_section(
+                    &mut out,
+                    &report.diagnostics,
+                    &report.summary,
+                    false,
+                    &style,
+                );
+            }
+        }
     } else if let Some(root) = &report.root_component {
         let mod_word = plural(
             report.summary.core_module_count,
@@ -104,9 +134,30 @@ pub fn render_text(filtered: &FilteredReport, opts: TextRenderOptions) -> String
         if !flags.is_empty() {
             let _ = write!(header, " {}", style.yellow(&flags));
         }
+        append_diagnostic_badge(&mut header, &report.summary, &style);
         let _ = writeln!(out, "{header}");
         render_filter_note(&mut out, filtered, &style);
-        render_component_node(&mut out, root, "", true, true, opts, &style);
+        if opts.diagnostics_only {
+            render_diagnostics_section(
+                &mut out,
+                &report.diagnostics,
+                &report.summary,
+                true,
+                &style,
+            );
+        } else {
+            render_component_node(&mut out, root, "", true, true, opts, &style);
+            if !report.diagnostics.is_empty() {
+                let _ = writeln!(out);
+                render_diagnostics_section(
+                    &mut out,
+                    &report.diagnostics,
+                    &report.summary,
+                    false,
+                    &style,
+                );
+            }
+        }
     }
 
     out
@@ -138,11 +189,98 @@ fn render_filter_note(out: &mut String, filtered: &FilteredReport, style: &Style
     if let Some(i) = &summary.interface {
         parts.push(format!("interface={i}"));
     }
+    if let Some(abi) = summary.abi {
+        parts.push(format!("abi={abi}"));
+    }
+    if summary.only_warnings {
+        if summary.hidden_info_diagnostics > 0 {
+            parts.push(format!(
+                "only-warnings (hidden {} info)",
+                summary.hidden_info_diagnostics
+            ));
+        } else {
+            parts.push("only-warnings".to_string());
+        }
+    }
     parts.push(format!(
         "showing {} of {} core modules",
         summary.matched_core_modules, summary.total_core_modules
     ));
     let _ = writeln!(out, "{} {}", style.dim("Filter:"), parts.join(", "));
+}
+
+fn append_diagnostic_badge(header: &mut String, summary: &ReportSummary, style: &Style) {
+    if summary.diagnostic_count == 0 {
+        return;
+    }
+    let counts = format_diagnostic_counts(summary);
+    let badge = format!("[{counts}]");
+    let painted = if summary.error_count > 0 {
+        style.red(&badge)
+    } else if summary.warning_count > 0 {
+        style.yellow(&badge)
+    } else {
+        style.cyan(&badge)
+    };
+    let _ = write!(header, " {painted}");
+}
+
+fn format_diagnostic_counts(summary: &ReportSummary) -> String {
+    let mut parts = Vec::new();
+    if summary.error_count > 0 {
+        parts.push(format!(
+            "{} {}",
+            summary.error_count,
+            plural(summary.error_count, "error", "errors")
+        ));
+    }
+    if summary.warning_count > 0 {
+        parts.push(format!(
+            "{} {}",
+            summary.warning_count,
+            plural(summary.warning_count, "warning", "warnings")
+        ));
+    }
+    if summary.info_count > 0 {
+        parts.push(format!("{} info", summary.info_count));
+    }
+    parts.join(", ")
+}
+
+fn render_diagnostics_section(
+    out: &mut String,
+    diagnostics: &[Diagnostic],
+    summary: &ReportSummary,
+    show_when_empty: bool,
+    style: &Style,
+) {
+    if diagnostics.is_empty() {
+        if show_when_empty {
+            let _ = writeln!(out, "{} none", style.bold("Diagnostics:"));
+        }
+        return;
+    }
+
+    let counts = format_diagnostic_counts(summary);
+    let _ = writeln!(
+        out,
+        "{} ({}: {counts}):",
+        style.bold("Diagnostics"),
+        diagnostics.len()
+    );
+    for diag in diagnostics {
+        let severity_badge = match diag.severity {
+            DiagnosticSeverity::Error => style.red("[error]"),
+            DiagnosticSeverity::Warning => style.yellow("[warning]"),
+            DiagnosticSeverity::Info => style.cyan("[info]"),
+        };
+        let code = style.bold(&diag.code);
+        let scope = style.dim(&format!("({})", diag.scope));
+        let _ = writeln!(out, "  - {severity_badge} {code} {scope}: {}", diag.message);
+        for ev in &diag.evidence {
+            let _ = writeln!(out, "      {} {ev}", style.dim("evidence:"));
+        }
+    }
 }
 
 fn format_summary_flags(summary: &wasm_abi_core::ReportSummary) -> String {
@@ -215,6 +353,14 @@ fn render_component_node(
         format!("{child_prefix}  ")
     };
 
+    if !node.producers.is_empty() {
+        render_producers(out, &node.producers, &detail_prefix, style);
+    }
+
+    if !node.declared_target_features.is_empty() {
+        render_declared_target_features(out, &node.declared_target_features, &detail_prefix, style);
+    }
+
     if !node.wit_interfaces.is_empty() {
         render_component_wit_interfaces(out, &node.wit_interfaces, &detail_prefix, opts, style);
     }
@@ -276,6 +422,10 @@ fn render_component_node(
 
     if opts.wiring {
         render_wiring(out, &node.wiring, &detail_prefix, style);
+    }
+
+    if (opts.section_summary || opts.verbose) && !node.sections.is_empty() {
+        render_section_summary(out, &node.sections, &detail_prefix, style);
     }
 
     let total_children = node.core_modules.len() + node.nested_components.len();
@@ -628,6 +778,29 @@ fn render_core_module(
         counts.join(", ")
     );
 
+    // Producers metadata
+    if !module.producers.is_empty() {
+        render_producers(out, &module.producers, &body_prefix, style);
+    }
+
+    // Declared target_features vs observed features (strictly separate lines)
+    if !module.declared_target_features.is_empty() {
+        render_declared_target_features(out, &module.declared_target_features, &body_prefix, style);
+    } else if !module.observed_features.is_empty() {
+        let _ = writeln!(out, "{body_prefix}{} none", style.dim("Target features:"));
+    }
+    if !module.observed_features.is_empty() {
+        let _ = writeln!(
+            out,
+            "{body_prefix}{} {}",
+            style.dim("Observed features:"),
+            module.observed_features.join(", ")
+        );
+    }
+
+    // Low-level ABI summary/details (linear memory, stack/allocator symbols, lifecycle)
+    render_low_level_abi(out, &module.low_level_abi, &body_prefix, opts, style);
+
     // Associated WIT interfaces
     if !module.wit_interfaces.is_empty() {
         let _ = writeln!(out, "{body_prefix}{}:", style.dim("WIT"));
@@ -655,6 +828,200 @@ fn render_core_module(
 
     if opts.verbose {
         render_core_module_verbose(out, module, &body_prefix, style);
+    }
+
+    if (opts.section_summary || opts.verbose) && !module.sections.is_empty() {
+        render_section_summary(out, &module.sections, &body_prefix, style);
+    }
+}
+
+fn render_producers(out: &mut String, producers: &[ProducersField], prefix: &str, style: &Style) {
+    let _ = writeln!(out, "{prefix}{}:", style.dim("Producers"));
+    for field in producers {
+        let entries = field
+            .entries
+            .iter()
+            .map(|e| {
+                if e.version.is_empty() {
+                    e.name.clone()
+                } else {
+                    format!("{}={}", e.name, e.version)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(out, "{prefix}  - {}: {entries}", field.field);
+    }
+}
+
+fn render_declared_target_features(
+    out: &mut String,
+    features: &[TargetFeature],
+    prefix: &str,
+    style: &Style,
+) {
+    let list = features
+        .iter()
+        .map(TargetFeature::formatted)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(out, "{prefix}{} {list}", style.dim("Target features:"));
+}
+
+fn render_low_level_abi(
+    out: &mut String,
+    ll: &LowLevelAbiProfile,
+    prefix: &str,
+    opts: TextRenderOptions,
+    style: &Style,
+) {
+    if ll.memory.count == 1 {
+        let entry = &ll.memory.memories[0];
+        let _ = writeln!(
+            out,
+            "{prefix}{} {}",
+            style.dim("Memory (1):"),
+            format_memory_entry(entry)
+        );
+    } else if ll.memory.count > 1 {
+        let _ = writeln!(
+            out,
+            "{prefix}{} ({}):",
+            style.dim("Memory"),
+            ll.memory.count
+        );
+        for entry in &ll.memory.memories {
+            let _ = writeln!(out, "{prefix}  - {}", format_memory_entry(entry));
+        }
+    }
+
+    if !ll.stack_allocator.symbols.is_empty() {
+        if opts.verbose {
+            let _ = writeln!(
+                out,
+                "{prefix}{} ({}):",
+                style.dim("Low-level symbols"),
+                ll.stack_allocator.symbols.len()
+            );
+            for sym in &ll.stack_allocator.symbols {
+                let qname = match &sym.module {
+                    Some(m) => format!("{m}::{}", sym.name),
+                    None => sym.name.clone(),
+                };
+                let _ = writeln!(
+                    out,
+                    "{prefix}  - [{}] {} {} {qname} : {}",
+                    sym.category, sym.direction, sym.kind, sym.signature_display
+                );
+            }
+        } else {
+            let names = ll.all_symbol_names().join(", ");
+            let _ = writeln!(out, "{prefix}{} {names}", style.dim("Low-level symbols:"));
+        }
+    }
+
+    let lifecycle_items = format_lifecycle_indicators(&ll.lifecycle);
+    if !lifecycle_items.is_empty() {
+        let _ = writeln!(
+            out,
+            "{prefix}{} {}",
+            style.dim("Lifecycle:"),
+            lifecycle_items.join(", ")
+        );
+    }
+}
+
+fn format_memory_entry(entry: &MemoryEntry) -> String {
+    let kind = if entry.signature.memory64 {
+        "memory64"
+    } else {
+        "memory32"
+    };
+    let mut spec = vec![kind.to_string()];
+    if entry.signature.shared {
+        spec.push("shared".to_string());
+    }
+    let limits = match entry.signature.maximum {
+        Some(max) => format!("{}..{max}", entry.signature.initial),
+        None => format!("{}..", entry.signature.initial),
+    };
+    spec.push(limits);
+    if let Some(page_log2) = entry.signature.page_size_log2 {
+        spec.push(format!("page=2^{page_log2}"));
+    }
+
+    let mut provenance = Vec::new();
+    match entry.origin {
+        MemoryOrigin::Imported => {
+            if let (Some(m), Some(n)) = (&entry.import_module, &entry.import_name) {
+                provenance.push(format!("imported {m}::{n}"));
+            } else {
+                provenance.push("imported".to_string());
+            }
+        }
+        MemoryOrigin::Defined => provenance.push("defined".to_string()),
+    }
+    if !entry.exported_names.is_empty() {
+        provenance.push(format!("export: {}", entry.exported_names.join(", ")));
+    }
+
+    format!(
+        "mem[{}] {} ({})",
+        entry.index,
+        spec.join(" "),
+        provenance.join(", ")
+    )
+}
+
+fn format_lifecycle_indicators(lc: &LifecycleProfile) -> Vec<String> {
+    let mut items = Vec::new();
+    if lc.has_command_entry {
+        items.push("_start".to_string());
+    }
+    if lc.has_reactor_init {
+        items.push("_initialize".to_string());
+    }
+    if lc.has_start_section {
+        match lc.start_function {
+            Some(idx) => items.push(format!("start(func[{idx}])")),
+            None => items.push("start-section".to_string()),
+        }
+    }
+    if lc.has_ctors {
+        items.push("__wasm_call_ctors".to_string());
+    }
+    if lc.has_dtors {
+        items.push("__wasm_call_dtors".to_string());
+    }
+    if lc.has_thread_start {
+        items.push("wasi_thread_start".to_string());
+    }
+    if lc.has_indirect_function_table {
+        if let Some(tbl) = &lc.indirect_table {
+            let limits = match tbl.maximum {
+                Some(max) => format!("{}..{max}", tbl.initial),
+                None => format!("{}..", tbl.initial),
+            };
+            items.push(format!("indirect-table ({limits} {})", tbl.element_type));
+        } else {
+            items.push("indirect-table".to_string());
+        }
+    }
+    items
+}
+
+fn render_section_summary(out: &mut String, sections: &[SectionInfo], prefix: &str, style: &Style) {
+    let total_bytes: usize = sections.iter().map(|s| s.byte_size).sum();
+    let _ = writeln!(
+        out,
+        "{prefix}{} ({} {}, {} bytes total):",
+        style.dim("Section summary"),
+        sections.len(),
+        plural(sections.len(), "section", "sections"),
+        total_bytes
+    );
+    for sec in sections {
+        let _ = writeln!(out, "{prefix}  - {}: {} bytes", sec.name, sec.byte_size);
     }
 }
 
@@ -720,16 +1087,6 @@ fn render_core_module_verbose(
                 .map_or_else(|| "unknown".to_string(), |s| s.format_signature());
             let _ = writeln!(out, "{prefix}  - {} {} : {sig}", exp.kind, exp.name);
         }
-    }
-
-    if !module.sections.is_empty() {
-        let section_list = module
-            .sections
-            .iter()
-            .map(|s| format!("{} ({}B)", s.name, s.byte_size))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let _ = writeln!(out, "{prefix}{} {section_list}", style.dim("Sections:"));
     }
 }
 
@@ -980,6 +1337,8 @@ mod tests {
                 verbose: true,
                 wiring: true,
                 color: false,
+                diagnostics_only: false,
+                section_summary: false,
             },
         );
         assert!(!plain.contains('\x1b'), "no ANSI escapes when color=false");
@@ -1000,6 +1359,8 @@ mod tests {
                 verbose: false,
                 wiring: false,
                 color: true,
+                diagnostics_only: false,
+                section_summary: false,
             },
         );
         assert!(
@@ -1010,5 +1371,255 @@ mod tests {
             !colored.contains("Wiring:"),
             "wiring hidden without --wiring"
         );
+    }
+
+    #[test]
+    fn text_renders_diagnostics_severities_colors_only_warnings_and_empty_mode() {
+        let mut report = rich_component_report();
+        // Empty diagnostics in --diagnostics mode
+        let clean = apply_filters(&report, &FilterOptions::default()).unwrap();
+        let clean_diag_text = render_text(
+            &clean,
+            TextRenderOptions {
+                diagnostics_only: true,
+                ..TextRenderOptions::default()
+            },
+        );
+        assert!(clean_diag_text.contains("Component (1024 bytes, 1 core module)"));
+        assert!(clean_diag_text.contains("Diagnostics: none"));
+        assert!(!clean_diag_text.contains("module[0] \"greeter\""));
+
+        // Populate error, warning, and info diagnostics
+        report.diagnostics = vec![
+            Diagnostic {
+                code: "ABI001".to_string(),
+                severity: DiagnosticSeverity::Error,
+                scope: "module[0]".to_string(),
+                message: "invalid cabi_realloc signature".to_string(),
+                evidence: vec!["actual: (i32, i32) -> i32".to_string()],
+            },
+            Diagnostic {
+                code: "ABI002".to_string(),
+                severity: DiagnosticSeverity::Warning,
+                scope: "root".to_string(),
+                message: "mixed string encodings".to_string(),
+                evidence: vec!["encoding utf8: module[0]".to_string()],
+            },
+            Diagnostic {
+                code: "INFO001".to_string(),
+                severity: DiagnosticSeverity::Info,
+                scope: "root".to_string(),
+                message: "informational note".to_string(),
+                evidence: Vec::new(),
+            },
+        ];
+        report.recompute_summary();
+
+        // Plain diagnostics-only snapshot
+        let all = apply_filters(&report, &FilterOptions::default()).unwrap();
+        let plain = render_text(
+            &all,
+            TextRenderOptions {
+                diagnostics_only: true,
+                color: false,
+                ..TextRenderOptions::default()
+            },
+        );
+        assert!(!plain.contains('\x1b'));
+        assert_eq!(
+            plain,
+            concat!(
+                "Component (1024 bytes, 1 core module) [1 error, 1 warning, 1 info]\n",
+                "Diagnostics (3: 1 error, 1 warning, 1 info):\n",
+                "  - [error] ABI001 (module[0]): invalid cabi_realloc signature\n",
+                "      evidence: actual: (i32, i32) -> i32\n",
+                "  - [warning] ABI002 (root): mixed string encodings\n",
+                "      evidence: encoding utf8: module[0]\n",
+                "  - [info] INFO001 (root): informational note\n",
+            )
+        );
+
+        // Colored diagnostics output uses red (31), yellow (33), and cyan (36)
+        let colored = render_text(
+            &all,
+            TextRenderOptions {
+                diagnostics_only: true,
+                color: true,
+                ..TextRenderOptions::default()
+            },
+        );
+        assert!(colored.contains("\x1b[31m[error]\x1b[0m"));
+        assert!(colored.contains("\x1b[33m[warning]\x1b[0m"));
+        assert!(colored.contains("\x1b[36m[info]\x1b[0m"));
+
+        // --only-warnings excludes info and updates counts + filter note
+        let warn_only = apply_filters(
+            &report,
+            &FilterOptions {
+                only_warnings: true,
+                ..FilterOptions::default()
+            },
+        )
+        .unwrap();
+        let warn_text = render_text(
+            &warn_only,
+            TextRenderOptions {
+                diagnostics_only: true,
+                color: false,
+                ..TextRenderOptions::default()
+            },
+        );
+        assert!(warn_text.contains("Component (1024 bytes, 1 core module) [1 error, 1 warning]"));
+        assert!(warn_text.contains("Filter: only-warnings (hidden 1 info)"));
+        assert!(warn_text.contains("Diagnostics (2: 1 error, 1 warning):"));
+        assert!(warn_text.contains("ABI001"));
+        assert!(warn_text.contains("ABI002"));
+        assert!(!warn_text.contains("INFO001"));
+    }
+
+    #[test]
+    fn text_renders_producers_features_low_level_abi_and_section_summary() {
+        use wasm_abi_core::{
+            LowLevelSymbol, LowLevelSymbolCategory, MemoryProfile, ProducerEntry,
+            StackAllocatorProfile, SymbolDirection, TableSignature, TargetFeaturePrefix,
+        };
+
+        let mut module = CoreModuleInfo {
+            path: "module[0]".to_string(),
+            index: 0,
+            byte_size: 256,
+            abi_profiles: vec![AbiProfile::CustomCore],
+            producers: vec![ProducersField {
+                field: "language".to_string(),
+                entries: vec![ProducerEntry {
+                    name: "Rust".to_string(),
+                    version: "1.88.0".to_string(),
+                }],
+            }],
+            declared_target_features: vec![
+                TargetFeature {
+                    prefix: TargetFeaturePrefix::Used,
+                    name: "simd128".to_string(),
+                },
+                TargetFeature {
+                    prefix: TargetFeaturePrefix::Disallowed,
+                    name: "atomics".to_string(),
+                },
+            ],
+            observed_features: vec!["bulk-memory".to_string(), "simd128".to_string()],
+            sections: vec![
+                SectionInfo {
+                    name: "type".to_string(),
+                    offset: 8,
+                    byte_size: 16,
+                },
+                SectionInfo {
+                    name: "code".to_string(),
+                    offset: 24,
+                    byte_size: 84,
+                },
+            ],
+            low_level_abi: LowLevelAbiProfile {
+                memory: MemoryProfile {
+                    count: 1,
+                    memories: vec![MemoryEntry {
+                        index: 0,
+                        origin: MemoryOrigin::Defined,
+                        import_module: None,
+                        import_name: None,
+                        exported_names: vec!["memory".to_string()],
+                        signature: MemorySignature {
+                            initial: 1,
+                            maximum: Some(4),
+                            memory64: false,
+                            shared: false,
+                            page_size_log2: None,
+                        },
+                    }],
+                    has_memory32: true,
+                    has_memory64: false,
+                    has_shared_memory: false,
+                    has_multi_memory: false,
+                },
+                stack_allocator: StackAllocatorProfile {
+                    symbols: vec![LowLevelSymbol {
+                        name: "__stack_pointer".to_string(),
+                        module: None,
+                        direction: SymbolDirection::Export,
+                        kind: EntityKind::Global,
+                        category: LowLevelSymbolCategory::Stack,
+                        signature_display: "global (mut i32)".to_string(),
+                        signature: None,
+                    }],
+                },
+                lifecycle: LifecycleProfile {
+                    execution_models: vec![ExecutionModel::Reactor],
+                    has_start_section: false,
+                    start_function: None,
+                    has_command_entry: false,
+                    has_reactor_init: true,
+                    has_ctors: true,
+                    has_dtors: false,
+                    has_thread_start: false,
+                    has_indirect_function_table: true,
+                    indirect_table: Some(TableSignature {
+                        element_type: "funcref".to_string(),
+                        initial: 4,
+                        maximum: None,
+                        table64: false,
+                        shared: false,
+                    }),
+                },
+            },
+            ..CoreModuleInfo::default()
+        };
+
+        let report = AnalysisReport::from_core_module(256, module.clone());
+        let filtered = apply_filters(&report, &FilterOptions::default()).unwrap();
+
+        let summary_text = render_text(
+            &filtered,
+            TextRenderOptions {
+                section_summary: true,
+                ..TextRenderOptions::default()
+            },
+        );
+        assert!(summary_text.contains("Producers:"));
+        assert!(summary_text.contains("language: Rust=1.88.0"));
+        assert!(summary_text.contains("Target features: +simd128, -atomics"));
+        assert!(summary_text.contains("Observed features: bulk-memory, simd128"));
+        assert!(
+            summary_text.contains("Memory (1): mem[0] memory32 1..4 (defined, export: memory)")
+        );
+        assert!(summary_text.contains("Low-level symbols: __stack_pointer"));
+        assert!(
+            summary_text.contains(
+                "Lifecycle: _initialize, __wasm_call_ctors, indirect-table (4.. funcref)"
+            )
+        );
+        assert!(summary_text.contains("Section summary (2 sections, 100 bytes total):"));
+        assert!(summary_text.contains("- type: 16 bytes"));
+        assert!(summary_text.contains("- code: 84 bytes"));
+
+        // Verbose expands low-level symbol signatures
+        let verbose_text = render_text(
+            &filtered,
+            TextRenderOptions {
+                verbose: true,
+                ..TextRenderOptions::default()
+            },
+        );
+        assert!(
+            verbose_text.contains("- [stack] export global __stack_pointer : global (mut i32)")
+        );
+
+        // Stripped module: declared_target_features is empty, observed_features is non-empty
+        module.declared_target_features.clear();
+        let stripped_report = AnalysisReport::from_core_module(256, module);
+        let stripped_filtered = apply_filters(&stripped_report, &FilterOptions::default()).unwrap();
+        let stripped_text = render_text(&stripped_filtered, TextRenderOptions::default());
+        assert!(stripped_text.contains("Target features: none"));
+        assert!(stripped_text.contains("Observed features: bulk-memory, simd128"));
+        assert!(!stripped_text.contains("Section summary"));
     }
 }

@@ -1,7 +1,9 @@
+use std::ffi::OsStr;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
+use wasm_abi_core::AbiProfile;
 
 /// Inspect WebAssembly Core module and Component Model ABI structures.
 #[derive(Debug, Clone, Parser)]
@@ -41,6 +43,22 @@ pub struct Cli {
     /// Filter to modules associated with a matching WIT/WASI interface name (prefix or substring).
     #[arg(long = "interface", value_name = "NAME")]
     pub interface: Option<String>,
+
+    /// Diagnostic-focused display mode (header, active filters, and diagnostics section).
+    #[arg(long)]
+    pub diagnostics: bool,
+
+    /// Restrict diagnostics to `warning` and `error` severities (excluding `info`).
+    #[arg(long)]
+    pub only_warnings: bool,
+
+    /// Filter modules to only those matching the specified ABI profile.
+    #[arg(long = "abi", value_enum, value_name = "PROFILE")]
+    pub abi: Option<AbiProfileArg>,
+
+    /// Show section summary (section names, byte sizes, and totals) without requiring `--verbose`.
+    #[arg(long)]
+    pub section_summary: bool,
 }
 
 /// Supported CLI output formats.
@@ -48,6 +66,33 @@ pub struct Cli {
 pub enum OutputFormat {
     Text,
     Json,
+}
+
+/// Supported ABI profile values for `--abi <PROFILE>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AbiProfileArg {
+    #[value(name = "wasi-preview1")]
+    WasiPreview1,
+    #[value(name = "emscripten")]
+    Emscripten,
+    #[value(name = "wasm-bindgen")]
+    WasmBindgen,
+    #[value(name = "canonical-abi")]
+    CanonicalAbi,
+    #[value(name = "custom-core")]
+    CustomCore,
+}
+
+impl From<AbiProfileArg> for AbiProfile {
+    fn from(arg: AbiProfileArg) -> Self {
+        match arg {
+            AbiProfileArg::WasiPreview1 => Self::WasiPreview1,
+            AbiProfileArg::Emscripten => Self::Emscripten,
+            AbiProfileArg::WasmBindgen => Self::WasmBindgen,
+            AbiProfileArg::CanonicalAbi => Self::CanonicalAbi,
+            AbiProfileArg::CustomCore => Self::CustomCore,
+        }
+    }
 }
 
 /// ANSI color selection mode.
@@ -58,11 +103,19 @@ pub enum ColorChoice {
     Never,
 }
 
+/// Returns true when the `NO_COLOR` environment variable disables color output.
+///
+/// Follows the `no-color.org` specification: any present, non-empty `NO_COLOR`
+/// value disables color, while an unset or empty `NO_COLOR=""` value does not.
+pub fn is_no_color_env(value: Option<&OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty())
+}
+
 impl ColorChoice {
     /// Resolves whether ANSI colors should be emitted for stdout.
     pub fn should_colorize(self) -> bool {
         let is_tty = std::io::stdout().is_terminal();
-        let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+        let no_color = is_no_color_env(std::env::var_os("NO_COLOR").as_deref());
         self.resolve(is_tty, no_color)
     }
 
@@ -91,7 +144,16 @@ mod tests {
     }
 
     #[test]
-    fn parses_phase1_and_phase2_flags() {
+    fn no_color_env_follows_no_color_org_semantics() {
+        assert!(!is_no_color_env(None));
+        assert!(!is_no_color_env(Some(OsStr::new(""))));
+        assert!(is_no_color_env(Some(OsStr::new("1"))));
+        assert!(is_no_color_env(Some(OsStr::new("0"))));
+        assert!(is_no_color_env(Some(OsStr::new("true"))));
+    }
+
+    #[test]
+    fn parses_phase1_phase2_and_phase3_flags() {
         let cli = Cli::try_parse_from([
             "wasm-abi-ls",
             "example.wasm",
@@ -107,6 +169,11 @@ mod tests {
             "--wiring",
             "--interface",
             "wasi:cli/stdout",
+            "--diagnostics",
+            "--only-warnings",
+            "--abi",
+            "wasi-preview1",
+            "--section-summary",
         ])
         .expect("CLI flags should parse");
 
@@ -119,5 +186,33 @@ mod tests {
         assert!(cli.hide_adapters);
         assert!(cli.wiring);
         assert_eq!(cli.interface.as_deref(), Some("wasi:cli/stdout"));
+        assert!(cli.diagnostics);
+        assert!(cli.only_warnings);
+        assert_eq!(cli.abi, Some(AbiProfileArg::WasiPreview1));
+        assert_eq!(
+            cli.abi.map(AbiProfile::from),
+            Some(AbiProfile::WasiPreview1)
+        );
+        assert!(cli.section_summary);
+    }
+
+    #[test]
+    fn parses_all_abi_profile_values_and_rejects_unknown() {
+        let pairs = [
+            ("wasi-preview1", AbiProfile::WasiPreview1),
+            ("emscripten", AbiProfile::Emscripten),
+            ("wasm-bindgen", AbiProfile::WasmBindgen),
+            ("canonical-abi", AbiProfile::CanonicalAbi),
+            ("custom-core", AbiProfile::CustomCore),
+        ];
+        for (raw, expected) in pairs {
+            let cli = Cli::try_parse_from(["wasm-abi-ls", "x.wasm", "--abi", raw])
+                .unwrap_or_else(|e| panic!("--abi {raw} should parse: {e}"));
+            assert_eq!(cli.abi.map(AbiProfile::from), Some(expected));
+        }
+
+        let err = Cli::try_parse_from(["wasm-abi-ls", "x.wasm", "--abi", "nonexistent"])
+            .expect_err("unknown ABI profile must fail argument parsing");
+        assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
     }
 }

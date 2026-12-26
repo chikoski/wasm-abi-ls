@@ -12,7 +12,7 @@ use wasm_abi_core::error::AbiError;
 
 use crate::cli::{Cli, OutputFormat};
 use crate::filter::{FilterOptions, apply_filters};
-use crate::render_json::render_json;
+use crate::render_json::{JsonRenderOptions, render_json};
 use crate::render_text::{TextRenderOptions, render_text};
 
 /// Distinct non-zero exit codes (leaving `2` reserved for `clap` usage errors).
@@ -34,8 +34,10 @@ fn run(cli: Cli) -> ExitCode {
     let filter_opts = FilterOptions {
         module: cli.module,
         interface: cli.interface,
+        abi: cli.abi.map(Into::into),
         hide_shims: cli.hide_shims,
         hide_adapters: cli.hide_adapters,
+        only_warnings: cli.only_warnings,
     };
 
     let filtered = match apply_filters(&report, &filter_opts) {
@@ -53,9 +55,16 @@ fn run(cli: Cli) -> ExitCode {
                 verbose: cli.verbose,
                 wiring: cli.wiring,
                 color: cli.color.should_colorize(),
+                diagnostics_only: cli.diagnostics,
+                section_summary: cli.section_summary,
             },
         ),
-        OutputFormat::Json => match render_json(&filtered) {
+        OutputFormat::Json => match render_json(
+            &filtered,
+            JsonRenderOptions {
+                diagnostics_only: cli.diagnostics,
+            },
+        ) {
             Ok(mut json) => {
                 json.push('\n');
                 json
