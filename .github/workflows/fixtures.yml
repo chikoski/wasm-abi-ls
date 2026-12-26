@@ -1,0 +1,23 @@
+name: Fixtures
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify-fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1,wasm32-wasip1-threads,wasm32-wasip2,wasm32-wasip3
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-tools,wac-cli
+
+      - name: Build and validate all fixtures
+        run: python3 fixtures/scripts/build_fixtures.py --verify

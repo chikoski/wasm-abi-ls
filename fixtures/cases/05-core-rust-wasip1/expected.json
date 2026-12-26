@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.0",
+  "id": "05-core-rust-wasip1",
+  "phase": [1, 3],
+  "issues": [6, 7, 14, 15],
+  "description": "rustcのwasm32-wasip1ターゲットで実ビルドした最小Command Core Wasmです。",
+  "build": {
+    "kind": "rust-core",
+    "source": "main.rs",
+    "target": "wasm32-wasip1",
+    "output": "module.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "core-module",
+    "core_module_count": 1,
+    "abi_profiles_include": ["wasi-preview1"],
+    "abi_evidence_include": ["wasi_snapshot_preview1::fd_write", "_start"],
+    "imports_include": [
+      "wasi_snapshot_preview1::fd_write",
+      "wasi_snapshot_preview1::proc_exit"
+    ],
+    "exports_include": ["memory", "_start", "__main_void"],
+    "execution_models_include": ["command"],
+    "producers_present": true,
+    "producers_include": ["rustc", "clang"],
+    "declared_target_features_empty": false,
+    "declared_target_features_include": [
+      "+bulk-memory",
+      "+multivalue",
+      "+mutable-globals",
+      "+reference-types"
+    ],
+    "has_shared_memory": false,
+    "has_name_section": true,
+    "notes": "rustcおよびwasi-sdkのバージョンは環境更新で変動するため、producersはツール名単位で確認します。"
+  }
+}

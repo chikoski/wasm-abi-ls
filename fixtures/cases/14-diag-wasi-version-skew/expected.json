@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "id": "14-diag-wasi-version-skew",
+  "phase": [3],
+  "issues": [16],
+  "description": "同一WASIパッケージwasi:ioの異なるsemverバージョンが混在するComponentです。",
+  "build": {
+    "kind": "wat-component",
+    "source": "component.wat",
+    "output": "component.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count": 2,
+    "wit_interfaces_include": ["wasi:io/streams@0.2.0", "wasi:io/streams@0.2.2"],
+    "diagnostics_include": [
+      { "code": "WASI001", "severity": "warning" }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "id": "06-core-rust-wasip1-threads",
+  "phase": [1, 3],
+  "issues": [6, 14, 15],
+  "description": "rustcのwasm32-wasip1-threadsターゲットで実ビルドしたsharedメモリおよびatomics使用Core Wasmです。",
+  "build": {
+    "kind": "rust-core",
+    "source": "main.rs",
+    "target": "wasm32-wasip1-threads",
+    "rustflags": ["target-feature=+atomics,+bulk-memory,+mutable-globals"],
+    "output": "module.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "core-module",
+    "core_module_count": 1,
+    "abi_profiles_include": ["wasi-preview1"],
+    "abi_evidence_include": ["wasi_snapshot_preview1::fd_write", "_start"],
+    "imports_include": [
+      "env::memory",
+      "wasi_snapshot_preview1::fd_write",
+      "wasi_snapshot_preview1::sched_yield"
+    ],
+    "exports_include": ["memory", "_start", "__main_void", "wasi_thread_start"],
+    "execution_models_include": ["command", "start-section"],
+    "has_shared_memory": true,
+    "has_memory64": false,
+    "producers_present": true,
+    "producers_include": ["rustc", "clang"],
+    "declared_target_features_empty": false,
+    "declared_target_features_include": [
+      "+atomics",
+      "+bulk-memory",
+      "+mutable-globals",
+      "+reference-types"
+    ],
+    "observed_features_include": ["atomics", "bulk-memory"],
+    "notes": "env::memoryをsharedメモリとしてimportおよびre-exportし、startセクションとwasi_thread_startを含みます。"
+  }
+}

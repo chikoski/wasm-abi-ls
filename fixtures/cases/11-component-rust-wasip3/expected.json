@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.0",
+  "id": "11-component-rust-wasip3",
+  "phase": [1, 2, 3],
+  "issues": [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  "description": "rustcのwasm32-wasip3ターゲットで実ビルドしたWASI 0.3 Componentです。",
+  "build": {
+    "kind": "rust-component",
+    "source": "main.rs",
+    "target": "wasm32-wasip3",
+    "output": "component.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count_min": 3,
+    "nested_component_count_min": 1,
+    "abi_profiles_include": ["canonical-abi"],
+    "wit_interfaces_include": [
+      "wasi:cli/stdout@0.3",
+      "wasi:cli/exit@0.3",
+      "wasi:clocks/monotonic-clock@0.3",
+      "wasi:cli/run@0.3"
+    ],
+    "canonical_ops_include": [
+      "lift",
+      "lower",
+      "resource.drop",
+      "stream.new",
+      "stream.write",
+      "future.read",
+      "subtask.cancel",
+      "subtask.drop",
+      "context.get",
+      "context.set"
+    ],
+    "producers_present": true,
+    "producers_include": ["rustc", "clang", "wit-component", "wit-bindgen-rust"],
+    "declared_target_features_empty": false,
+    "declared_target_features_include": ["+bulk-memory", "+multivalue", "+reference-types"],
+    "notes": "実測ではroot配下に3つのCoreモジュールと1つのネストComponentが含まれ、stream・future・subtask・contextの非同期Canonical ABI操作を含みます。"
+  }
+}

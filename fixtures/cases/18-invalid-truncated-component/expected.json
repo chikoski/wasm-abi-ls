@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "id": "18-invalid-truncated-component",
+  "phase": [1],
+  "issues": [5, 8],
+  "description": "妥当なWasm Componentバイナリをセクション途中で切断した入力です。",
+  "build": {
+    "kind": "truncated-component",
+    "source": "component.wat",
+    "truncate_bytes": 40,
+    "output": "truncated.wasm"
+  },
+  "valid_wasm": false,
+  "expect": {
+    "input_kind": "invalid",
+    "parse_error": "unexpected_eof"
+  }
+}

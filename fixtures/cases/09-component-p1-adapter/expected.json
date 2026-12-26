@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "id": "09-component-p1-adapter",
+  "phase": [2],
+  "issues": [9, 11, 12],
+  "description": "WASI Preview 1ユーザーモジュール、アダプタモジュール、転送シムモジュールを組み合わせたComponentです。",
+  "build": {
+    "kind": "wat-component",
+    "source": "component.wat",
+    "output": "component.wasm",
+    "module_patches": [
+      {
+        "core_module_index": 1,
+        "producers": [
+          { "field": "processed-by", "name": "wit-component:adapter", "version": "0.1.0" }
+        ]
+      }
+    ]
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count": 4,
+    "abi_profiles_include": ["wasi-preview1", "canonical-abi"],
+    "wit_interfaces_include": ["wasi:cli/stdout@0.2.0"],
+    "module_roles_include": ["user", "adapter", "shim"],
+    "diagnostics_none": true
+  }
+}

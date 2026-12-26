@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "id": "03-core-reactor-lowlevel",
+  "phase": [1, 3],
+  "issues": [6, 7, 14, 15],
+  "description": "Reactor規約、memory64マルチメモリ、LLVMスタック規約、producersおよびtarget_featuresを持つCore Wasmです。",
+  "build": {
+    "kind": "wat-core",
+    "source": "module.wat",
+    "output": "module.wasm",
+    "producers": [
+      { "field": "language", "name": "WAT", "version": "1.0" },
+      { "field": "processed-by", "name": "wasm-abi-ls-fixture", "version": "0.1.0" }
+    ],
+    "target_features": [
+      { "prefix": "+", "name": "simd128" },
+      { "prefix": "+", "name": "bulk-memory" },
+      { "prefix": "+", "name": "memory64" },
+      { "prefix": "+", "name": "multi-memory" },
+      { "prefix": "-", "name": "atomics" }
+    ]
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "core-module",
+    "core_module_count": 1,
+    "abi_profiles_include": ["canonical-abi"],
+    "execution_models_include": ["reactor"],
+    "has_memory64": true,
+    "has_multi_memory": true,
+    "stack_symbols_include": [
+      "__stack_pointer",
+      "__data_end",
+      "__heap_base",
+      "cabi_realloc",
+      "__indirect_function_table"
+    ],
+    "producers_present": true,
+    "producers_include": ["WAT=1.0", "wasm-abi-ls-fixture=0.1.0"],
+    "declared_target_features_empty": false,
+    "declared_target_features_include": [
+      "+simd128",
+      "+bulk-memory",
+      "+memory64",
+      "+multi-memory",
+      "-atomics"
+    ],
+    "observed_features_include": ["simd128", "bulk-memory", "memory64", "multi-memory"]
+  }
+}

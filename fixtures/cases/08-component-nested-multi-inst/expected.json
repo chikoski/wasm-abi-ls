@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "id": "08-component-nested-multi-inst",
+  "phase": [1, 2],
+  "issues": [5, 9],
+  "description": "ネストしたサブコンポーネントと、同一Coreモジュールの複数回インスタンス化を含むComponentです。",
+  "build": {
+    "kind": "wat-component",
+    "source": "component.wat",
+    "output": "component.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count": 2,
+    "nested_component_count_min": 1,
+    "has_multi_instantiation": true,
+    "exports_include": ["first", "second", "nested"],
+    "diagnostics_none": true
+  }
+}

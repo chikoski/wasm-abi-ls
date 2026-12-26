@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "id": "02-core-abi-profiles",
+  "phase": [1],
+  "issues": [7],
+  "description": "WASI Preview 1、Emscripten、wasm-bindgen、Canonical ABIのマーカーが併存する単体Core Wasmです。",
+  "build": {
+    "kind": "wat-core",
+    "source": "module.wat",
+    "output": "module.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "core-module",
+    "core_module_count": 1,
+    "abi_profiles_include": [
+      "wasi-preview1",
+      "emscripten",
+      "wasm-bindgen",
+      "canonical-abi"
+    ],
+    "abi_evidence_include": [
+      "wasi_snapshot_preview1::fd_write",
+      "_start",
+      "env::emscripten_notify_memory_growth",
+      "__wasm_call_ctors",
+      "__wbindgen_malloc",
+      "cabi_realloc"
+    ],
+    "execution_models_include": ["command"]
+  }
+}

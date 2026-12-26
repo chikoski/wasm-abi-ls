@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "id": "07-component-single-canonical",
+  "phase": [1, 2],
+  "issues": [5, 6, 7, 9, 10, 11],
+  "description": "canon liftとcanon lower、cabi_realloc、cabi_post、resource操作、独自WITインターフェースを持つComponentです。",
+  "build": {
+    "kind": "wat-component",
+    "source": "component.wat",
+    "output": "component.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count": 2,
+    "abi_profiles_include": ["canonical-abi"],
+    "wit_interfaces_include": ["acme:demo/log", "acme:demo/greeter"],
+    "canonical_ops_include": [
+      "lift",
+      "lower",
+      "resource.new",
+      "resource.drop",
+      "resource.rep"
+    ],
+    "string_encodings_include": ["utf8"],
+    "abi_evidence_include": ["cabi_realloc", "cabi_post_greet"],
+    "diagnostics_none": true
+  }
+}

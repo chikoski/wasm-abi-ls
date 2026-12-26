@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "id": "01-core-all-entities",
+  "phase": [1],
+  "issues": [5, 6, 7],
+  "description": "5種類のCoreエンティティ、マルチバリュー関数、recグループ、nameセクションを持つ単体Core Wasmです。",
+  "build": {
+    "kind": "wat-core",
+    "source": "module.wat",
+    "output": "module.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "core-module",
+    "core_module_count": 1,
+    "abi_profiles_include": ["custom-core"],
+    "entity_kinds_include": ["func", "table", "memory", "global", "tag"],
+    "has_rec_group": true,
+    "has_name_section": true,
+    "module_name": "all_entities",
+    "function_names_include": ["compute_pair", "echo_ref"],
+    "imports_include": [
+      "ext::add_pair",
+      "ext::tbl",
+      "ext::mem",
+      "ext::g_imm",
+      "ext::g_mut",
+      "ext::err_tag"
+    ],
+    "exports_include": [
+      "compute_pair",
+      "echo_ref",
+      "tbl",
+      "mem",
+      "g_imm",
+      "g_mut",
+      "err_tag"
+    ],
+    "diagnostics_none": true
+  }
+}

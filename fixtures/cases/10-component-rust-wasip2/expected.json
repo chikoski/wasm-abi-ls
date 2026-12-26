@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "id": "10-component-rust-wasip2",
+  "phase": [1, 2, 3],
+  "issues": [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  "description": "rustcのwasm32-wasip2ターゲットで実ビルドしたWASI 0.2 Componentです。",
+  "build": {
+    "kind": "rust-component",
+    "source": "main.rs",
+    "target": "wasm32-wasip2",
+    "output": "component.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count_min": 3,
+    "nested_component_count_min": 1,
+    "abi_profiles_include": ["canonical-abi"],
+    "wit_interfaces_include": [
+      "wasi:cli/stdout",
+      "wasi:cli/exit",
+      "wasi:io/streams",
+      "wasi:cli/run"
+    ],
+    "canonical_ops_include": ["lift", "lower", "resource.drop"],
+    "producers_present": true,
+    "producers_include": ["rustc", "clang", "wit-component", "wit-bindgen-rust"],
+    "declared_target_features_empty": false,
+    "declared_target_features_include": ["+bulk-memory", "+multivalue", "+reference-types"],
+    "notes": "実測ではroot配下に3つのCoreモジュールと1つのネストComponentが含まれます。パッチバージョンは環境で変動するためインターフェース名と最小件数で検証します。"
+  }
+}
