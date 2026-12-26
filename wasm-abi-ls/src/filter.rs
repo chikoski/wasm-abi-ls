@@ -2,21 +2,35 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 use wasm_abi_core::model::AnalysisReport;
-use wasm_abi_core::{ComponentNode, CoreModuleInfo, ModuleRole, WiringSource, WitInterfaceId};
+use wasm_abi_core::{
+    AbiProfile, ComponentNode, CoreModuleInfo, DiagnosticSeverity, ModuleRole, WiringSource,
+    WitInterfaceId,
+};
 
 /// Active filter options derived from CLI flags.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterOptions {
     pub module: Option<String>,
     pub interface: Option<String>,
+    pub abi: Option<AbiProfile>,
     pub hide_shims: bool,
     pub hide_adapters: bool,
+    pub only_warnings: bool,
 }
 
 impl FilterOptions {
     /// Returns true if any filter flag is active.
     pub fn is_active(&self) -> bool {
-        self.module.is_some() || self.interface.is_some() || self.hide_shims || self.hide_adapters
+        self.has_module_filter() || self.only_warnings
+    }
+
+    /// Returns true if any module-level filter flag is active.
+    pub fn has_module_filter(&self) -> bool {
+        self.module.is_some()
+            || self.interface.is_some()
+            || self.abi.is_some()
+            || self.hide_shims
+            || self.hide_adapters
     }
 }
 
@@ -27,12 +41,18 @@ pub struct FilterSummary {
     pub module: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interface: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub abi: Option<AbiProfile>,
     pub hide_shims: bool,
     pub hide_adapters: bool,
+    pub only_warnings: bool,
     pub total_core_modules: usize,
     pub matched_core_modules: usize,
     pub hidden_shims: usize,
     pub hidden_adapters: usize,
+    pub total_diagnostics: usize,
+    pub matched_diagnostics: usize,
+    pub hidden_info_diagnostics: usize,
 }
 
 /// Output of applying filters to an `AnalysisReport`.
@@ -63,6 +83,7 @@ pub fn apply_filters(
     options: &FilterOptions,
 ) -> Result<FilteredReport, NoMatchingModulesError> {
     let total_core_modules = report.all_core_modules().len();
+    let total_diagnostics = report.diagnostics.len();
 
     if !options.is_active() {
         return Ok(FilteredReport {
@@ -70,6 +91,8 @@ pub fn apply_filters(
             summary: FilterSummary {
                 total_core_modules,
                 matched_core_modules: total_core_modules,
+                total_diagnostics,
+                matched_diagnostics: total_diagnostics,
                 ..FilterSummary::default()
             },
             active: false,
@@ -79,13 +102,29 @@ pub fn apply_filters(
     let mut summary = FilterSummary {
         module: options.module.clone(),
         interface: options.interface.clone(),
+        abi: options.abi,
         hide_shims: options.hide_shims,
         hide_adapters: options.hide_adapters,
+        only_warnings: options.only_warnings,
         total_core_modules,
         matched_core_modules: 0,
         hidden_shims: 0,
         hidden_adapters: 0,
+        total_diagnostics,
+        matched_diagnostics: 0,
+        hidden_info_diagnostics: 0,
     };
+
+    let original_module_paths: BTreeSet<String> = report
+        .all_core_modules()
+        .into_iter()
+        .map(|m| m.path.clone())
+        .collect();
+    let original_component_paths: BTreeSet<String> = report
+        .all_components()
+        .into_iter()
+        .map(|c| c.path.clone())
+        .collect();
 
     let mut filtered = report.clone();
     let interface_matched_modules = options
@@ -93,31 +132,69 @@ pub fn apply_filters(
         .as_deref()
         .map(|query| collect_interface_matched_modules(&filtered, query));
 
-    if let Some(module) = &filtered.core_module
-        && !matches_standalone_module(
-            module,
-            options,
-            interface_matched_modules.as_ref(),
-            &mut summary,
-        )
-    {
-        filtered.core_module = None;
+    if options.has_module_filter() {
+        if let Some(module) = &filtered.core_module
+            && !matches_standalone_module(
+                module,
+                options,
+                interface_matched_modules.as_ref(),
+                &mut summary,
+            )
+        {
+            filtered.core_module = None;
+        }
+
+        if let Some(root) = filtered.root_component.as_mut() {
+            filter_component_node(
+                root,
+                options,
+                interface_matched_modules.as_ref(),
+                &mut summary,
+            );
+        }
     }
 
-    if let Some(root) = filtered.root_component.as_mut() {
-        filter_component_node(
-            root,
-            options,
-            interface_matched_modules.as_ref(),
-            &mut summary,
-        );
+    let visible_module_paths: BTreeSet<String> = filtered
+        .all_core_modules()
+        .into_iter()
+        .map(|m| m.path.clone())
+        .collect();
+    let visible_component_paths: BTreeSet<String> = filtered
+        .all_components()
+        .into_iter()
+        .map(|c| c.path.clone())
+        .collect();
+
+    if options.has_module_filter() {
+        filtered.diagnostics.retain(|diag| {
+            if original_module_paths.contains(&diag.scope) {
+                return visible_module_paths.contains(&diag.scope);
+            }
+            if original_component_paths.contains(&diag.scope) {
+                return visible_component_paths.contains(&diag.scope);
+            }
+            true
+        });
+    }
+
+    if options.only_warnings {
+        let mut kept = Vec::with_capacity(filtered.diagnostics.len());
+        for diag in std::mem::take(&mut filtered.diagnostics) {
+            if diag.severity == DiagnosticSeverity::Info {
+                summary.hidden_info_diagnostics += 1;
+            } else {
+                kept.push(diag);
+            }
+        }
+        filtered.diagnostics = kept;
     }
 
     filtered.recompute_summary();
     let matched_core_modules = filtered.all_core_modules().len();
     summary.matched_core_modules = matched_core_modules;
+    summary.matched_diagnostics = filtered.diagnostics.len();
 
-    if matched_core_modules == 0 {
+    if options.has_module_filter() && matched_core_modules == 0 {
         return Err(NoMatchingModulesError {
             message: describe_no_match(options),
         });
@@ -137,6 +214,9 @@ fn describe_no_match(options: &FilterOptions) -> String {
     }
     if let Some(iface) = &options.interface {
         clauses.push(format!("--interface '{iface}'"));
+    }
+    if let Some(abi) = options.abi {
+        clauses.push(format!("--abi '{abi}'"));
     }
     if options.hide_shims {
         clauses.push("--hide-shims".to_string());
@@ -230,6 +310,11 @@ fn matches_standalone_module(
     {
         return false;
     }
+    if let Some(profile) = options.abi
+        && !module.abi_profiles.contains(&profile)
+    {
+        return false;
+    }
     if let Some(matched) = interface_matched_modules
         && !matched.contains(&module.path)
     {
@@ -255,6 +340,11 @@ fn filter_component_node(
         }
         if let Some(selector) = &options.module
             && !matches_module_selector(module, selector)
+        {
+            continue;
+        }
+        if let Some(profile) = options.abi
+            && !module.abi_profiles.contains(&profile)
         {
             continue;
         }
@@ -488,5 +578,140 @@ mod tests {
         )
         .expect_err("should fail when nothing matches");
         assert!(err.to_string().contains("--interface"));
+    }
+
+    #[test]
+    fn abi_filter_selects_matching_modules_prunes_unmatched_diagnostics_and_errors_on_no_match() {
+        use wasm_abi_core::Diagnostic;
+
+        let mut report = sample_component_report();
+        for m in report.all_core_modules_mut() {
+            match m.path.as_str() {
+                "module[1]" => m.abi_profiles = vec![AbiProfile::WasiPreview1],
+                "module[2]" => {
+                    m.abi_profiles = vec![AbiProfile::WasiPreview1, AbiProfile::CanonicalAbi]
+                }
+                _ => m.abi_profiles = vec![AbiProfile::CustomCore],
+            }
+        }
+        report.diagnostics = vec![
+            Diagnostic {
+                code: "ABI001".to_string(),
+                severity: DiagnosticSeverity::Error,
+                scope: "module[2]".to_string(),
+                message: "bad realloc".to_string(),
+                evidence: Vec::new(),
+            },
+            Diagnostic {
+                code: "FEAT001".to_string(),
+                severity: DiagnosticSeverity::Error,
+                scope: "component[0]/module[0]".to_string(),
+                message: "disallowed feature".to_string(),
+                evidence: Vec::new(),
+            },
+            Diagnostic {
+                code: "WASI001".to_string(),
+                severity: DiagnosticSeverity::Warning,
+                scope: "root".to_string(),
+                message: "version skew".to_string(),
+                evidence: Vec::new(),
+            },
+        ];
+        report.recompute_summary();
+
+        let filtered = apply_filters(
+            &report,
+            &FilterOptions {
+                abi: Some(AbiProfile::WasiPreview1),
+                ..FilterOptions::default()
+            },
+        )
+        .expect("should match preview1 modules");
+        assert_eq!(filtered.summary.abi, Some(AbiProfile::WasiPreview1));
+        assert_eq!(filtered.summary.matched_core_modules, 2);
+        let paths: Vec<&str> = filtered
+            .report
+            .all_core_modules()
+            .into_iter()
+            .map(|m| m.path.as_str())
+            .collect();
+        assert_eq!(paths, vec!["module[1]", "module[2]"]);
+        // Diagnostic on pruned module `component[0]/module[0]` is dropped; `module[2]` and `root` stay.
+        let diag_codes: Vec<&str> = filtered
+            .report
+            .diagnostics
+            .iter()
+            .map(|d| d.code.as_str())
+            .collect();
+        assert_eq!(diag_codes, vec!["ABI001", "WASI001"]);
+        assert_eq!(filtered.report.summary.diagnostic_count, 2);
+        assert_eq!(filtered.report.summary.error_count, 1);
+        assert_eq!(filtered.report.summary.warning_count, 1);
+
+        let err = apply_filters(
+            &report,
+            &FilterOptions {
+                abi: Some(AbiProfile::Emscripten),
+                ..FilterOptions::default()
+            },
+        )
+        .expect_err("no emscripten modules should return no-match error");
+        assert!(err.to_string().contains("--abi 'emscripten'"));
+    }
+
+    #[test]
+    fn only_warnings_filters_info_and_recomputes_diagnostic_counts() {
+        use wasm_abi_core::Diagnostic;
+
+        let mut report = sample_component_report();
+        report.diagnostics = vec![
+            Diagnostic {
+                code: "ABI001".to_string(),
+                severity: DiagnosticSeverity::Error,
+                scope: "module[2]".to_string(),
+                message: "error item".to_string(),
+                evidence: Vec::new(),
+            },
+            Diagnostic {
+                code: "ABI002".to_string(),
+                severity: DiagnosticSeverity::Warning,
+                scope: "root".to_string(),
+                message: "warning item".to_string(),
+                evidence: Vec::new(),
+            },
+            Diagnostic {
+                code: "INFO001".to_string(),
+                severity: DiagnosticSeverity::Info,
+                scope: "root".to_string(),
+                message: "info item".to_string(),
+                evidence: Vec::new(),
+            },
+        ];
+        report.recompute_summary();
+
+        let filtered = apply_filters(
+            &report,
+            &FilterOptions {
+                only_warnings: true,
+                ..FilterOptions::default()
+            },
+        )
+        .expect("only-warnings should succeed");
+        assert!(filtered.active);
+        assert!(filtered.summary.only_warnings);
+        assert_eq!(filtered.summary.total_diagnostics, 3);
+        assert_eq!(filtered.summary.matched_diagnostics, 2);
+        assert_eq!(filtered.summary.hidden_info_diagnostics, 1);
+        assert_eq!(filtered.report.summary.diagnostic_count, 2);
+        assert_eq!(filtered.report.summary.error_count, 1);
+        assert_eq!(filtered.report.summary.warning_count, 1);
+        assert_eq!(filtered.report.summary.info_count, 0);
+        assert!(
+            filtered
+                .report
+                .diagnostics
+                .iter()
+                .all(|d| d.severity != DiagnosticSeverity::Info)
+        );
     }
 }

@@ -4,6 +4,7 @@ use wasmparser::{
 };
 
 use crate::error::AbiError;
+use crate::features::{FeatureObserver, parse_target_features_section};
 use crate::model::{
     CoreExport, CoreImport, CoreModuleInfo, CoreTypeDef, CoreTypeKind, EntityKind, EntitySignature,
     FuncSignature, GlobalSignature, MemorySignature, ProducerEntry, ProducersField, SectionInfo,
@@ -32,6 +33,7 @@ pub fn parse_core_module(
     let mut type_index: u32 = 0;
     let mut rec_group_counter: u32 = 0;
     let mut saw_version = false;
+    let mut feature_observer = FeatureObserver::new();
 
     for payload_res in Parser::new(0).parse_all(bytes) {
         let payload = payload_res.map_err(AbiError::from_wasmparser)?;
@@ -52,6 +54,7 @@ pub fn parse_core_module(
                     let is_explicit = rec_group.is_explicit_rec_group();
                     let sub_types: Vec<_> = rec_group.into_types().collect();
                     let in_rec_group = is_explicit || sub_types.len() > 1;
+                    feature_observer.observe_rec_group(in_rec_group, &sub_types);
                     let rg_idx = if in_rec_group {
                         info.has_rec_group = true;
                         let id = rec_group_counter;
@@ -116,18 +119,21 @@ pub fn parse_core_module(
                         }
                         TypeRef::Table(tt) => {
                             let idx = info.tables.len() as u32;
+                            feature_observer.observe_table_type(tt);
                             let sig = table_sig_from(tt);
                             info.tables.push(sig.clone());
                             (EntityKind::Table, idx, EntitySignature::Table(sig))
                         }
                         TypeRef::Memory(mt) => {
                             let idx = info.memories.len() as u32;
+                            feature_observer.observe_memory_type(mt);
                             let sig = memory_sig_from(mt);
                             info.memories.push(sig.clone());
                             (EntityKind::Memory, idx, EntitySignature::Memory(sig))
                         }
                         TypeRef::Global(gt) => {
                             let idx = info.globals.len() as u32;
+                            feature_observer.observe_global_type(gt, true);
                             let sig = GlobalSignature {
                                 value_type: gt.content_type.to_string(),
                                 mutable: gt.mutable,
@@ -138,6 +144,7 @@ pub fn parse_core_module(
                         }
                         TypeRef::Tag(tag_ty) => {
                             let idx = tag_type_indices.len() as u32;
+                            feature_observer.observe_tag();
                             tag_type_indices.push(tag_ty.func_type_idx);
                             let sig = resolve_tag_sig(&info.types, tag_ty.func_type_idx);
                             (EntityKind::Tag, idx, EntitySignature::Tag(sig))
@@ -165,6 +172,7 @@ pub fn parse_core_module(
                 record_section(&mut info, "table", reader.range(), base_offset);
                 for table_res in reader {
                     let table = table_res.map_err(AbiError::from_wasmparser)?;
+                    feature_observer.observe_table(&table);
                     info.tables.push(table_sig_from(table.ty));
                 }
             }
@@ -172,6 +180,7 @@ pub fn parse_core_module(
                 record_section(&mut info, "memory", reader.range(), base_offset);
                 for mem_res in reader {
                     let mem = mem_res.map_err(AbiError::from_wasmparser)?;
+                    feature_observer.observe_memory_type(mem);
                     info.memories.push(memory_sig_from(mem));
                 }
             }
@@ -179,6 +188,8 @@ pub fn parse_core_module(
                 record_section(&mut info, "global", reader.range(), base_offset);
                 for global_res in reader {
                     let global = global_res.map_err(AbiError::from_wasmparser)?;
+                    feature_observer.observe_global_type(global.ty, false);
+                    feature_observer.observe_const_expr(&global.init_expr);
                     info.globals.push(GlobalSignature {
                         value_type: global.ty.content_type.to_string(),
                         mutable: global.ty.mutable,
@@ -190,6 +201,7 @@ pub fn parse_core_module(
                 record_section(&mut info, "tag", reader.range(), base_offset);
                 for tag_res in reader {
                     let tag = tag_res.map_err(AbiError::from_wasmparser)?;
+                    feature_observer.observe_tag();
                     tag_type_indices.push(tag.func_type_idx);
                 }
             }
@@ -215,16 +227,19 @@ pub fn parse_core_module(
             Payload::ElementSection(reader) => {
                 record_section(&mut info, "element", reader.range(), base_offset);
                 for elem_res in reader {
-                    let _ = elem_res.map_err(AbiError::from_wasmparser)?;
+                    let elem = elem_res.map_err(AbiError::from_wasmparser)?;
+                    feature_observer.observe_element(&elem);
                 }
             }
             Payload::DataCountSection { range, .. } => {
                 record_section(&mut info, "data-count", range, base_offset);
+                feature_observer.observe_data_count_section();
             }
             Payload::DataSection(reader) => {
                 record_section(&mut info, "data", reader.range(), base_offset);
                 for data_res in reader {
-                    let _ = data_res.map_err(AbiError::from_wasmparser)?;
+                    let data = data_res.map_err(AbiError::from_wasmparser)?;
+                    feature_observer.observe_data(&data);
                 }
             }
             Payload::CodeSectionStart {
@@ -241,26 +256,34 @@ pub fn parse_core_module(
                 record_section(&mut info, "code", unchecked_range, base_offset);
             }
             Payload::CodeSectionEntry(body) => {
-                // Verify function body slice framing without full instruction decoding in Phase 1.
                 let locals = body
                     .get_locals_reader()
                     .map_err(AbiError::from_wasmparser)?;
                 for local_res in locals {
-                    let _ = local_res.map_err(AbiError::from_wasmparser)?;
+                    let (_count, val_ty) = local_res.map_err(AbiError::from_wasmparser)?;
+                    feature_observer.observe_val_type(val_ty);
                 }
+                feature_observer.observe_function_operators(&body);
             }
             Payload::CustomSection(reader) => {
                 let sec_name = format!("custom:{}", reader.name());
                 record_section(&mut info, &sec_name, reader.range(), base_offset);
-                match reader.as_known() {
-                    KnownCustom::Name(name_reader) => {
-                        info.has_name_section = true;
-                        parse_name_section(name_reader, &mut info);
+                match reader.name() {
+                    "producers" => {
+                        parse_producers_section(reader.data(), &mut info.producers);
                     }
-                    KnownCustom::Producers(prod_reader) => {
-                        parse_producers_section(prod_reader, &mut info.producers);
+                    "target_features" => {
+                        parse_target_features_section(
+                            reader.data(),
+                            &mut info.declared_target_features,
+                        );
                     }
-                    _ => {}
+                    _ => {
+                        if let KnownCustom::Name(name_reader) = reader.as_known() {
+                            info.has_name_section = true;
+                            parse_name_section(name_reader, &mut info);
+                        }
+                    }
                 }
             }
             Payload::UnknownSection { id, range, .. } => {
@@ -314,6 +337,9 @@ pub fn parse_core_module(
     info.has_shared_memory = info.memories.iter().any(|m| m.shared);
     info.has_memory64 = info.memories.iter().any(|m| m.memory64);
     info.has_multi_memory = info.memories.len() > 1;
+
+    feature_observer.observe_module_summary(&info);
+    info.observed_features = feature_observer.into_sorted_vec();
 
     Ok(info)
 }
@@ -405,28 +431,46 @@ fn parse_name_section(reader: wasmparser::NameSectionReader<'_>, info: &mut Core
     }
 }
 
-pub(crate) fn parse_producers_section(
-    reader: wasmparser::ProducersSectionReader<'_>,
-    out: &mut Vec<ProducersField>,
-) {
-    for field_res in reader {
-        let Ok(field) = field_res else {
+pub(crate) fn parse_producers_section(data: &[u8], out: &mut Vec<ProducersField>) {
+    let mut reader = wasmparser::BinaryReader::new(data, 0);
+    let Ok(field_count) = reader.read_var_u32() else {
+        return;
+    };
+    for _ in 0..field_count {
+        if reader.eof() {
+            break;
+        }
+        let Ok(field_name) = reader.read_unlimited_string() else {
+            break;
+        };
+        let Ok(value_count) = reader.read_var_u32() else {
             break;
         };
         let mut entries = Vec::new();
-        for val_res in field.values {
-            let Ok(val) = val_res else {
+        for _ in 0..value_count {
+            if reader.eof() {
+                break;
+            }
+            let Ok(name) = reader.read_unlimited_string() else {
+                break;
+            };
+            let Ok(version) = reader.read_unlimited_string() else {
                 break;
             };
             entries.push(ProducerEntry {
-                name: val.name.to_string(),
-                version: val.version.to_string(),
+                name: name.to_string(),
+                version: version.to_string(),
             });
         }
-        out.push(ProducersField {
-            field: field.name.to_string(),
-            entries,
-        });
+        if field_name.is_empty() {
+            continue;
+        }
+        if !entries.is_empty() || value_count == 0 {
+            out.push(ProducersField {
+                field: field_name.to_string(),
+                entries,
+            });
+        }
     }
 }
 

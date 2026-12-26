@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use wasm_abi_core::{AnalysisReport, InputKind, analyze_bytes, analyze_file};
 
-const PHASE_1_AND_2_CASES: &[&str] = &[
+const ALL_FIXTURE_CASES: &[&str] = &[
     "01-core-all-entities",
     "02-core-abi-profiles",
     "03-core-reactor-lowlevel",
+    "04-core-stripped-features",
     "05-core-rust-wasip1",
     "06-core-rust-wasip1-threads",
     "07-component-single-canonical",
@@ -16,9 +17,19 @@ const PHASE_1_AND_2_CASES: &[&str] = &[
     "10-component-rust-wasip2",
     "11-component-rust-wasip3",
     "12-component-wac-composed",
+    "13-diag-cabi-contract",
+    "14-diag-wasi-version-skew",
+    "15-diag-lowlevel-mismatch",
+    "16-diag-p1-adapter-anomalies",
     "17-invalid-bad-magic",
     "18-invalid-truncated-component",
 ];
+
+#[derive(Debug, Deserialize)]
+struct ExpectedDiagnostic {
+    code: String,
+    severity: String,
+}
 
 #[derive(Debug, Deserialize)]
 struct FixtureFile {
@@ -58,8 +69,14 @@ struct FixtureExpect {
     has_memory64: Option<bool>,
     has_multi_memory: Option<bool>,
     execution_models_include: Option<Vec<String>>,
+    stack_symbols_include: Option<Vec<String>>,
     producers_present: Option<bool>,
     producers_include: Option<Vec<String>>,
+    declared_target_features_empty: Option<bool>,
+    declared_target_features_include: Option<Vec<String>>,
+    observed_features_include: Option<Vec<String>>,
+    diagnostics_include: Option<Vec<ExpectedDiagnostic>>,
+    diagnostics_none: Option<bool>,
 }
 
 fn repo_root() -> PathBuf {
@@ -388,10 +405,136 @@ fn assert_phase1_and_2_analysis_expectations(spec: &FixtureFile, report: &Analys
     }
 }
 
+fn assert_phase3_expectations(spec: &FixtureFile, report: &AnalysisReport) {
+    let expect = &spec.expect;
+    let modules = report.all_core_modules();
+    let components = report.all_components();
+
+    if let Some(expected_symbols) = &expect.stack_symbols_include {
+        let actual: BTreeSet<&str> = modules
+            .iter()
+            .flat_map(|m| m.low_level_abi.all_symbol_names())
+            .collect();
+        for sym in expected_symbols {
+            assert!(
+                actual.contains(sym.as_str()),
+                "{}: missing stack/lowlevel symbol '{sym}', found {actual:?}",
+                spec.id
+            );
+        }
+    }
+
+    if let Some(expected_empty) = expect.declared_target_features_empty {
+        let all_empty = modules
+            .iter()
+            .all(|m| m.declared_target_features.is_empty())
+            && components
+                .iter()
+                .all(|c| c.declared_target_features.is_empty());
+        assert_eq!(
+            all_empty, expected_empty,
+            "{}: declared_target_features_empty mismatch",
+            spec.id
+        );
+    }
+
+    if let Some(expected_declared) = &expect.declared_target_features_include {
+        let actual: BTreeSet<String> = modules
+            .iter()
+            .flat_map(|m| m.declared_target_features.iter().map(|f| f.formatted()))
+            .chain(
+                components
+                    .iter()
+                    .flat_map(|c| c.declared_target_features.iter().map(|f| f.formatted())),
+            )
+            .collect();
+        for feat in expected_declared {
+            assert!(
+                actual.contains(feat),
+                "{}: missing declared target_feature '{feat}', found {actual:?}",
+                spec.id
+            );
+        }
+    }
+
+    if let Some(expected_observed) = &expect.observed_features_include {
+        let actual: BTreeSet<&str> = modules
+            .iter()
+            .flat_map(|m| m.observed_features.iter().map(String::as_str))
+            .collect();
+        for feat in expected_observed {
+            assert!(
+                actual.contains(feat.as_str()),
+                "{}: missing observed feature '{feat}', found {actual:?}",
+                spec.id
+            );
+        }
+    }
+
+    // Verify summary diagnostic counts stay consistent with report.diagnostics
+    assert_eq!(
+        report.summary.diagnostic_count,
+        report.diagnostics.len(),
+        "{}: summary.diagnostic_count mismatch",
+        spec.id
+    );
+    assert_eq!(
+        report.summary.error_count + report.summary.warning_count + report.summary.info_count,
+        report.diagnostics.len(),
+        "{}: summary severity count sum mismatch",
+        spec.id
+    );
+
+    if let Some(expected_none) = expect.diagnostics_none {
+        if expected_none {
+            assert!(
+                report.diagnostics.is_empty(),
+                "{}: expected no diagnostics, but found: {:?}",
+                spec.id,
+                report.diagnostics
+            );
+        } else {
+            assert!(
+                !report.diagnostics.is_empty(),
+                "{}: expected at least one diagnostic, found none",
+                spec.id
+            );
+        }
+    }
+
+    if let Some(expected_diags) = &expect.diagnostics_include {
+        for exp in expected_diags {
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == exp.code && d.severity.as_str() == exp.severity),
+                "{}: missing diagnostic {} ({}), found: {:?}",
+                spec.id,
+                exp.code,
+                exp.severity,
+                report.diagnostics
+            );
+        }
+    }
+}
+
 #[test]
-fn phase1_parser_and_core_sections_match_built_fixtures() {
+fn all_18_fixtures_match_expectations_when_built() {
+    // Ensure ALL_FIXTURE_CASES covers every case directory in fixtures/cases/
+    let cases_dir = repo_root().join("fixtures/cases");
+    let mut disk_cases: Vec<String> = std::fs::read_dir(&cases_dir)
+        .expect("read fixtures/cases")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    disk_cases.sort();
+    let expected_cases: Vec<String> = ALL_FIXTURE_CASES.iter().map(|s| (*s).to_string()).collect();
+    assert_eq!(disk_cases, expected_cases, "ALL_FIXTURE_CASES out of sync");
+
     let mut tested = 0usize;
-    for case_id in PHASE_1_AND_2_CASES {
+    for case_id in ALL_FIXTURE_CASES {
         let (spec, wasm_path) = load_fixture_spec(case_id);
         if !wasm_path.exists() {
             eprintln!(
@@ -408,6 +551,20 @@ fn phase1_parser_and_core_sections_match_built_fixtures() {
                 .unwrap_or_else(|e| panic!("{case_id}: expected valid parse, got error: {e}"));
             assert_structural_expectations(&spec, &report);
             assert_phase1_and_2_analysis_expectations(&spec, &report);
+            assert_phase3_expectations(&spec, &report);
+
+            // Clean fixtures (01..=12) must not trigger false-positive diagnostics.
+            if case_id.starts_with("0")
+                || case_id.starts_with("10-")
+                || case_id.starts_with("11-")
+                || case_id.starts_with("12-")
+            {
+                assert!(
+                    report.diagnostics.is_empty(),
+                    "{case_id}: clean fixture produced unexpected diagnostics: {:?}",
+                    report.diagnostics
+                );
+            }
         } else {
             let err = analyze_file(&wasm_path)
                 .expect_err(&format!("{case_id}: expected parse error for invalid wasm"));
@@ -423,7 +580,7 @@ fn phase1_parser_and_core_sections_match_built_fixtures() {
             }
         }
     }
-    eprintln!("verified structural expectations on {tested} built fixtures");
+    eprintln!("verified all phase 1-3 expectations on {tested} built fixtures");
 }
 
 #[test]
@@ -437,6 +594,7 @@ fn inline_wat_core_and_component_smoke() {
     let (spec, _) = load_fixture_spec("01-core-all-entities");
     assert_structural_expectations(&spec, &report);
     assert_phase1_and_2_analysis_expectations(&spec, &report);
+    assert_phase3_expectations(&spec, &report);
 
     // Case 02: Coexisting ABI profiles
     let p2_wat = root.join("fixtures/cases/02-core-abi-profiles/module.wat");
@@ -445,6 +603,7 @@ fn inline_wat_core_and_component_smoke() {
     let (spec02, _) = load_fixture_spec("02-core-abi-profiles");
     assert_structural_expectations(&spec02, &report02);
     assert_phase1_and_2_analysis_expectations(&spec02, &report02);
+    assert_phase3_expectations(&spec02, &report02);
 
     // Case 07: Component with canonical lift/lower, resources, unversioned WIT
     let c07_wat = root.join("fixtures/cases/07-component-single-canonical/component.wat");
@@ -453,6 +612,7 @@ fn inline_wat_core_and_component_smoke() {
     let (spec07, _) = load_fixture_spec("07-component-single-canonical");
     assert_structural_expectations(&spec07, &report07);
     assert_phase1_and_2_analysis_expectations(&spec07, &report07);
+    assert_phase3_expectations(&spec07, &report07);
 
     // Case 08: Nested component & multi-instantiation
     let c08_wat = root.join("fixtures/cases/08-component-nested-multi-inst/component.wat");
@@ -461,6 +621,25 @@ fn inline_wat_core_and_component_smoke() {
     let (spec08, _) = load_fixture_spec("08-component-nested-multi-inst");
     assert_structural_expectations(&spec08, &report08);
     assert_phase1_and_2_analysis_expectations(&spec08, &report08);
+    assert_phase3_expectations(&spec08, &report08);
+
+    // Case 13: Canonical ABI contract diagnostics (ABI001, ABI002, ABI003)
+    let c13_wat = root.join("fixtures/cases/13-diag-cabi-contract/component.wat");
+    let wasm13 = wat::parse_file(&c13_wat).expect("parse 13 wat");
+    let report13 = analyze_bytes(&wasm13).expect("analyze 13");
+    let (spec13, _) = load_fixture_spec("13-diag-cabi-contract");
+    assert_structural_expectations(&spec13, &report13);
+    assert_phase1_and_2_analysis_expectations(&spec13, &report13);
+    assert_phase3_expectations(&spec13, &report13);
+
+    // Case 14: WASI package version skew (WASI001)
+    let c14_wat = root.join("fixtures/cases/14-diag-wasi-version-skew/component.wat");
+    let wasm14 = wat::parse_file(&c14_wat).expect("parse 14 wat");
+    let report14 = analyze_bytes(&wasm14).expect("analyze 14");
+    let (spec14, _) = load_fixture_spec("14-diag-wasi-version-skew");
+    assert_structural_expectations(&spec14, &report14);
+    assert_phase1_and_2_analysis_expectations(&spec14, &report14);
+    assert_phase3_expectations(&spec14, &report14);
 
     // Case 17: Invalid magic
     let bad_magic = root.join("fixtures/cases/17-invalid-bad-magic/input.txt");
