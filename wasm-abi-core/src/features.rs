@@ -1028,7 +1028,7 @@ mod tests {
 
     #[test]
     fn verifies_prebuilt_phase3_fixtures_when_available() {
-        let fixtures_dir = Path::new("/Users/chikoski/wasm-abi-ls/.tmp/fixtures");
+        let fixtures_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.tmp/fixtures");
         if !fixtures_dir.exists() {
             return;
         }
