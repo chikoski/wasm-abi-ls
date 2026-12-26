@@ -11,7 +11,7 @@ rustc 1.100.1 (20ddd0171 2026-11-25)
 cargo 1.100.1 (3acc79c0c 2026-11-05)
 ```
 
-今回の対象範囲はイシュー `#3` および `#14` から `#18` で実装したフェーズ3の全機能です。該当の変更はPR `#23` として `main` ブランチのコミット `494d36a` へマージされました。検証には `docs/test-cases.md` に定義された全18件のフィクスチャをすべて使用しました。
+今回の対象範囲はイシュー `#3` および `#14` から `#18` で実装したフェーズ3の全機能です。該当の変更はPR `#23` として `main` ブランチのコミット `494d36a` へマージされました。検証には `docs/test-cases.md` に定義された全18件のフィクスチャを使用しました。
 
 この結果を再現するには、事前にリポジトリ直下でフィクスチャを生成し、CLIバイナリをビルドする必要があります。以下の2つのコマンドを実行すると、`.tmp/fixtures` 配下の全18バイナリと `target/debug/wasm-abi-ls` がそろいます。
 
@@ -48,7 +48,7 @@ cargo build -p wasm-abi-ls
 | `wasm-abi-ls` CLI統合テスト | 16 | 0 | 全オプション、終了コード、低レベルABI、診断、色抑止 |
 | `wasm-abi-ls` E2Eシナリオテスト | 7 | 0 | フェーズ1から3横断の5シナリオ、ヘルプと終了コード、フィクスチャ横断検証 |
 
-`wasm-abi-core` のフィクスチャ統合テストは `.tmp/fixtures` 配下の全18件を生成済みの状態で実行しました。テスト実行時には18件すべてがスキップされずに期待値JSONと照合され、すべて通過しました。
+`wasm-abi-core` のフィクスチャ統合テストは `.tmp/fixtures` 配下の全18件を生成済みの状態で実行しました。テスト実行時には18件がスキップされずに期待値JSONと照合され、全件通過しました。
 
 PR `#23` のGitHub Actionsワークフローでもすべてのジョブが通過しています。CIの実行結果は次の表のとおりです。PR `#23` はCI通過後に `main` ブランチへマージされ、コミット `494d36a` として取り込まれました。
 
@@ -57,9 +57,11 @@ PR `#23` のGitHub Actionsワークフローでもすべてのジョブが通過
 | `CI/check` | 通過 | 51秒 | フォーマット、Clippy、全テストスイートを実行 |
 | `Fixtures/verify-fixtures` | 通過 | 25秒 | 全18フィクスチャの生成と `wasm-tools validate` を実行 |
 
+`CI/check` は `ubuntu-latest` 上で `.tmp/fixtures` を事前生成せずに `cargo test --workspace` を実行する構成です。全18フィクスチャの生成と `wasm-tools validate` による妥当性検査は `Fixtures/verify-fixtures` が担います。生成済み18フィクスチャをすべて期待値JSONと照合する `cargo test --workspace` の実行はローカル環境で確認しました。
+
 ## 全18フィクスチャ実行結果一覧
 
-`docs/test-cases.md` の全18フィクスチャについて、`wasm-abi-ls` の標準実行結果と終了コードを一覧にまとめました。正常入力および診断異常系の16件は終了コード `0` を返します。不正入力の2件は終了コード `3` を返し、パニックせずに構造化エラーを標準エラー出力へ返します。
+`docs/test-cases.md` の全18フィクスチャについて、`wasm-abi-ls` の標準実行結果と終了コードを一覧にまとめました。正常入力および診断異常系の16件は終了コード `0` を返します。不正入力の2件はパニックせずに終了コード `3` で終了し、構造化エラーを標準エラー出力へ出力します。
 
 | フィクスチャID | 入力種別 | 終了コード | 主なフェーズ3検出および診断結果 |
 | --- | --- | --- | --- |
@@ -88,7 +90,7 @@ PR `#23` のGitHub Actionsワークフローでもすべてのジョブが通過
 
 ### 03-core-reactor-lowlevel の詳細表示とセクションサマリ
 
-`03-core-reactor-lowlevel` に `--verbose` を指定すると、`producers`、`Target features`、`Observed features`、2つのリニアメモリ、カテゴリ付きの低レベルシンボル一覧、ライフサイクル情報、およびセクションサマリが展開されます。`memory32` と `memory64` の上限と下限、さらに `__stack_pointer` や `cabi_realloc` の型シグネチャも出力されます。
+`03-core-reactor-lowlevel` に `--verbose` を指定すると、`producers`、`Target features`、`Observed features`、2つのリニアメモリ、カテゴリ付きの低レベルシンボル一覧、ライフサイクル情報、およびセクションサマリが展開されます。`memory32` と `memory64` の初期ページ数と上限ページ数、さらに `__stack_pointer` や `cabi_realloc` の型シグネチャも出力されます。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/03-core-reactor-lowlevel/module.wasm --verbose --color never
@@ -193,7 +195,7 @@ Core Module (85 bytes)
 
 ### 06-core-rust-wasip1-threads のメタデータと共有メモリ
 
-Rustの `wasm32-wasip1-threads` 実ビルドである `06-core-rust-wasip1-threads` では、`producers` に `C11`、`Rust`、`clang`、`rustc` が記録されます。`Target features` の `+atomics` に加え、`Observed features` でも `atomics` が観測されます。リニアメモリでは `env::memory` からimportされre-exportされる `shared` メモリが抽出されます。ライフサイクル行には `_start`、`start` セクション、および `wasi_thread_start` が並んで出力されます。
+Rustの `wasm32-wasip1-threads` 実ビルドである `06-core-rust-wasip1-threads` では `producers` に `C11`、`Rust`、`clang`、`rustc` が記録されます。`Target features` の `+atomics` に加え、`Observed features` でも `atomics` を観測しています。リニアメモリは `env::memory` からimportされre-exportされる `shared` メモリです。ライフサイクル行には `_start`、`start` セクション、および `wasi_thread_start` が並びます。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/06-core-rust-wasip1-threads/module.wasm --color never
@@ -215,7 +217,7 @@ Core Module (2250084 bytes) [shared-memory]
 
 ### 10-component-rust-wasip2 と 11-component-rust-wasip3 の診断クリーン確認
 
-実ビルドのWASI 0.2コンポーネントとWASI 0.3コンポーネントでは、ルートComponentの `wit-component` とCoreモジュール内の `clang`、`rustc`、`wit-bindgen-rust`、`wit-bindgen-c` の各 `producers` が抽出されます。また、`11-component-rust-wasip3` では `__indirect_function_table` と `start` セクションも低レベルABI情報として検出されます。これら2つの実ビルドコンポーネントに対して `--diagnostics` を実行すると、いずれも誤検知なく `Diagnostics: none` となります。
+実ビルドのWASI 0.2コンポーネントとWASI 0.3コンポーネントでは、ルートComponentの `wit-component` とCoreモジュール内の `clang`、`rustc`、`wit-bindgen-rust`、`wit-bindgen-c` の各 `producers` が抽出されます。`11-component-rust-wasip3` では `__indirect_function_table` と `start` セクションも低レベルABI情報として検出されます。これらのメタデータと低レベルABI項目は標準実行とJSON出力で確認しました。以下では `--diagnostics` を実行し、両コンポーネントで誤検知が発生せず `Diagnostics: none` となる結果を示します。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/10-component-rust-wasip2/component.wasm --diagnostics --color never
@@ -243,7 +245,7 @@ Diagnostics: none
 
 ### 13-diag-cabi-contract の標準表示・診断特化・警告絞り込み
 
-`13-diag-cabi-contract` ではCanonical ABI契約違反3件が検出されます。`ABI001` は引数不足の `cabi_realloc` を `error` として報告します。`ABI002` は `utf8` と `utf16` の文字列エンコーディング混在を `warning` として報告します。`ABI003` は参照されない `cabi_post_orphan` を `warning` として報告します。標準表示ではモジュールツリーの下部に診断一覧が付加されます。
+`13-diag-cabi-contract` ではCanonical ABI契約違反3件が検出されます。内訳は引数不足の `cabi_realloc` を指摘する `ABI001` の `error`、`utf8` と `utf16` の文字列エンコーディング混在を示す `ABI002` の `warning`、および参照されない `cabi_post_orphan` を示す `ABI003` の `warning` です。標準表示ではモジュールツリーの下部に診断一覧が付加されます。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/13-diag-cabi-contract/component.wasm --color never
@@ -299,7 +301,7 @@ Diagnostics (3: 1 error, 2 warnings):
       evidence: export: module[0]::cabi_post_orphan
 ```
 
-`--only-warnings` を併用すると、`info` 重大度の診断を除外して `warning` と `error` のみを残します。`13-diag-cabi-contract` は `error` 1件と `warning` 2件のみを含むため3件すべてが残りますが、`Filter: only-warnings` 行が付与されます。`info` 重大度を実際に除外して件数を再集計する挙動は `wasm-abi-ls` のユニットテストで検証済みです。
+`--only-warnings` を併用すると、`info` 重大度の診断を除外して `warning` と `error` のみを残します。`13-diag-cabi-contract` は `error` 1件と `warning` 2件のみを含むため、3件すべてが出力対象です。あわせて出力には `Filter: only-warnings` 行が付与されます。`info` 重大度を実際に除外して件数を再集計する挙動は `wasm-abi-ls` のユニットテストで検証済みです。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/13-diag-cabi-contract/component.wasm --diagnostics --only-warnings --color never
@@ -322,7 +324,7 @@ Diagnostics (3: 1 error, 2 warnings):
 
 ### 14-diag-wasi-version-skew の実行結果
 
-`14-diag-wasi-version-skew` では、同一パッケージ `wasi:io` に対して `0.2.0` と `0.2.2` が混在している状態を `WASI001` 警告として検出します。標準表示と `--diagnostics` 表示の結果は次のとおりです。
+`14-diag-wasi-version-skew` では同一パッケージ `wasi:io` に対して `0.2.0` と `0.2.2` が混在している状態を `WASI001` 警告として検出します。標準表示と `--diagnostics` 表示の結果は次のとおりです。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/14-diag-wasi-version-skew/component.wasm --color never
@@ -371,7 +373,7 @@ Diagnostics (1: 1 warning):
 
 ### 15-diag-lowlevel-mismatch の実行結果
 
-`15-diag-lowlevel-mismatch` では2種類の低レベル不整合を検出します。`FEAT001` は `module[1]` の `-simd128` 禁止宣言と観測された `simd128` 命令の衝突を `error` として報告します。`MEM002` は `module[0]` の非 `shared` メモリと `module[1]` の `shared` メモリの混在を `warning` として報告します。
+`15-diag-lowlevel-mismatch` で検出される低レベル不整合は2種類です。`FEAT001` は `module[1]` の `-simd128` 禁止宣言と観測された `simd128` 命令の衝突を `error` として報告します。`MEM002` は `module[0]` の非 `shared` メモリと `module[1]` の `shared` メモリの混在を `warning` として報告します。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/15-diag-lowlevel-mismatch/component.wasm --color never
@@ -421,7 +423,7 @@ Diagnostics (2: 1 error, 1 warning):
 
 ### 16-diag-p1-adapter-anomalies の実行結果
 
-`16-diag-p1-adapter-anomalies` ではPreview 1アダプタ関連の警告が4件検出されます。`ADAPT001` はComponent境界へ露出した未アダプトの `wasi-snapshot-preview1` importを指摘します。`ADAPT002` は配線されていない2つの未使用アダプタモジュールと、同一Componentスコープ内での重複配置をそれぞれ警告します。
+`16-diag-p1-adapter-anomalies` で検出されるPreview 1アダプタ関連の警告は4件です。`ADAPT001` はComponent境界へ露出した未アダプトの `wasi-snapshot-preview1` importを指摘します。`ADAPT002` は配線されていない2つの未使用アダプタモジュールと、同一Componentスコープ内での重複配置をそれぞれ警告します。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/16-diag-p1-adapter-anomalies/component.wasm --color never
@@ -519,7 +521,7 @@ root (1007 bytes, 1 import, 1 export)
       - lift (func=module[2]::_start)
 ```
 
-同じオプションを `16-diag-p1-adapter-anomalies` に適用すると、`module[0]` のみが残ります。除外された `module[1]` と `module[2]` にスコープが限定される `ADAPT002` 警告2件もあわせて剪定され、`root` スコープの警告2件のみが残ります。
+同じオプションを `16-diag-p1-adapter-anomalies` に適用すると、対象モジュールは `module[0]` のみになります。除外された `module[1]` と `module[2]` にスコープが限定される `ADAPT002` 警告2件もあわせて剪定され、`root` スコープの警告2件のみが残ります。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/16-diag-p1-adapter-anomalies/component.wasm --abi wasi-preview1 --color never
@@ -668,7 +670,7 @@ wasm-abi-ls .tmp/fixtures/13-diag-cabi-contract/component.wasm --diagnostics --f
 
 ### 04-core-stripped-features の完全JSON出力
 
-`04-core-stripped-features` に `--format json` を指定すると、`observed_features`、`low_level_abi`、および空の `diagnostics` 配列が出力されます。`declared_target_features` は空の場合にシリアライズを省略する仕様のため、strip済みのこのモジュールではキー自体が出力されません。
+`04-core-stripped-features` に `--format json` を指定すると、`observed_features`、`low_level_abi`、および空の `diagnostics` 配列が出力されます。`declared_target_features` は空の場合にシリアライズを省略する仕様です。そのため、strip済みのこのモジュールではキー自体が出力されません。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/04-core-stripped-features/module.wasm --format json
@@ -839,7 +841,7 @@ wasm-abi-ls .tmp/fixtures/04-core-stripped-features/module.wasm --format json
 
 ### 03-core-reactor-lowlevel の宣言機能と低レベルABIフィールドの抜粋
 
-`target_features` セクションを持つモジュールでは、`core_module` 配下に `declared_target_features` が出力されます。以下は `03-core-reactor-lowlevel` の `--format json` 出力から `producers`、`declared_target_features`、`observed_features`、および `low_level_abi` の抜粋です。
+`target_features` セクションを持つモジュールでは `core_module` 配下に `declared_target_features` が出力されます。以下は `03-core-reactor-lowlevel` の `--format json` 出力から `producers`、`declared_target_features`、`observed_features`、および `low_level_abi` の抜粋です。
 
 ```sh
 wasm-abi-ls .tmp/fixtures/03-core-reactor-lowlevel/module.wasm --format json | python3 -c "import sys, json; cm=json.load(sys.stdin)['core_module']; print(json.dumps({k: cm[k] for k in ['producers', 'declared_target_features', 'observed_features', 'low_level_abi']}, indent=2))"
@@ -1041,12 +1043,12 @@ wasm-abi-ls .tmp/fixtures/03-core-reactor-lowlevel/module.wasm --format json | p
 - 特定ランタイム固有の互換性マトリクス判定の対象外
 - `info` 重大度診断の現時点での未発火
 
-`MEM001` は `.tmp/fixtures` 配下の独立フィクスチャとしては未収録です。ただし、診断ロジック自体は実装済みであり、`wasm-abi-core` のユニットテストと `wasm-abi-ls` のE2Eシナリオテストで妥当な合成Component Wasmを使って検証しています。
+`MEM001` は `.tmp/fixtures` 配下の独立フィクスチャとしては未収録です。ただし、診断ロジック自体は実装済みです。`wasm-abi-core` のユニットテストと `wasm-abi-ls` のE2Eシナリオテストで妥当な合成Component Wasmを使って動作を検証しています。
 
-`04-core-stripped-features` のようにカスタムセクションを削除したバイナリからは、`producers` や宣言済み `target_features` を復元できません。現行実装では宣言値の欠如を明示しつつ、命令列やセクション構造から得られる `observed_features` を別フィールドとして出力する設計としています。
+`04-core-stripped-features` のようにカスタムセクションを削除したバイナリからは、`producers` や宣言済み `target_features` を復元できません。現行実装では宣言値の欠如を明示します。同時に、命令列やセクション構造から得られる `observed_features` を別フィールドとして出力する設計です。
 
 `05`、`06`、`10`、`11` の実ビルドフィクスチャは手元環境およびCI環境の `rustc`、`clang`、`wit-component` のバージョンに依存します。ツールチェーンの更新により、バイトサイズ、セクション数、補助モジュール数、WASIのパッチバージョン、および `producers` に記録されるバージョン表記が変動する可能性があります。
 
 `wasmtime` など特定ランタイムの各バージョンに対する互換性マトリクス判定は対象外です。本ツールはバイナリ内部の構造、メタデータ、およびABI契約上の不整合を静的に抽出して報告する範囲に責務を限定しています。
 
-現行の9種類の診断ルールはすべて `error` または `warning` として定義されており、実入力から `info` 重大度の診断が発火するケースはありません。`--only-warnings` による `info` 除外と件数再集計の動作は、ユニットテストおよびCLI統合テストで合成データを用いて確認しています。
+現行の9種類の診断ルールはすべて `error` または `warning` として定義されています。実入力から `info` 重大度の診断が発火するケースは現時点ではありません。`--only-warnings` による `info` 除外と件数再集計の動作は、`wasm-abi-ls` のユニットテストで合成データを用いて検証しています。CLI統合テストでは実バイナリに対する `Filter: only-warnings` 表示とJSONの `only_warnings` フラグを確認しています。
