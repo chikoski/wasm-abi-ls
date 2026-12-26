@@ -1,6 +1,7 @@
 pub mod canonical;
 pub mod core_section;
 pub mod error;
+pub mod features;
 pub mod model;
 pub mod parser;
 pub mod profile;
@@ -22,8 +23,9 @@ pub use model::{
     EntitySignature, EvidenceConfidence, ExecutionModel, FuncSignature, GlobalSignature, InputKind,
     LogicalWitRelation, MemorySignature, ModuleRole, ModuleRoleInfo, ModuleWitInterface,
     ProducerEntry, ProducersField, ReportSummary, RoleEvidence, SCHEMA_VERSION, SectionInfo,
-    StringEncoding, TableSignature, TagSignature, WiringEdge, WiringGraph, WiringSource,
-    WitDirection, WitInterfaceId, WitInterfaceInfo, WitItem, WitItemKind, WitModuleMapping,
+    StringEncoding, TableSignature, TagSignature, TargetFeature, TargetFeaturePrefix, WiringEdge,
+    WiringGraph, WiringSource, WitDirection, WitInterfaceId, WitInterfaceInfo, WitItem,
+    WitItemKind, WitModuleMapping,
 };
 
 /// Analyzes an in-memory WebAssembly Core module or Component binary.

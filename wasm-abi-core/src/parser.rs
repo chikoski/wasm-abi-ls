@@ -1,9 +1,10 @@
 use std::ops::Range;
 
-use wasmparser::{Chunk, Encoding, KnownCustom, Parser, Payload};
+use wasmparser::{Chunk, Encoding, Parser, Payload};
 
 use crate::core_section::{parse_core_module, parse_producers_section};
 use crate::error::AbiError;
+use crate::features::parse_target_features_section;
 use crate::model::{AnalysisReport, ComponentNode, SectionInfo};
 
 const WASM_MAGIC: &[u8; 4] = b"\0asm";
@@ -264,8 +265,17 @@ fn parse_component(
             Payload::CustomSection(reader) => {
                 let name = format!("custom:{}", reader.name());
                 record_component_section(&mut node, &name, reader.range(), range.start);
-                if let KnownCustom::Producers(prod_reader) = reader.as_known() {
-                    parse_producers_section(prod_reader, &mut node.producers);
+                match reader.name() {
+                    "producers" => {
+                        parse_producers_section(reader.data(), &mut node.producers);
+                    }
+                    "target_features" => {
+                        parse_target_features_section(
+                            reader.data(),
+                            &mut node.declared_target_features,
+                        );
+                    }
+                    _ => {}
                 }
                 pos = pos.saturating_add(consumed);
             }
