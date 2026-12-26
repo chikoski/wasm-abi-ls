@@ -406,6 +406,74 @@ pub struct ProducersField {
     pub entries: Vec<ProducerEntry>,
 }
 
+/// Prefix specifier for an entry in a WebAssembly `target_features` custom section (Issue #14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetFeaturePrefix {
+    /// `'+'` (`0x2b`): feature is used by the module.
+    Used,
+    /// `'-'` (`0x2d`): feature is disallowed by the module.
+    Disallowed,
+    /// `'='` (`0x3d`): feature is required by the module.
+    Required,
+}
+
+impl TargetFeaturePrefix {
+    /// Decodes a raw `target_features` prefix byte (`'+'`, `'-'`, or `'='`).
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            b'+' => Some(Self::Used),
+            b'-' => Some(Self::Disallowed),
+            b'=' => Some(Self::Required),
+            _ => None,
+        }
+    }
+
+    /// Returns the single-character prefix (`'+'`, `'-'`, or `'='`).
+    pub fn as_prefix_char(&self) -> char {
+        match self {
+            Self::Used => '+',
+            Self::Disallowed => '-',
+            Self::Required => '=',
+        }
+    }
+
+    /// Returns the prefix string (`"+"`, `"-"`, or `"="`).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Used => "+",
+            Self::Disallowed => "-",
+            Self::Required => "=",
+        }
+    }
+}
+
+impl fmt::Display for TargetFeaturePrefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Declared entry in a WebAssembly `target_features` custom section (Issue #14).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct TargetFeature {
+    pub prefix: TargetFeaturePrefix,
+    pub name: String,
+}
+
+impl TargetFeature {
+    /// Formats this entry in canonical `target_features` syntax (e.g. `"+simd128"`, `"-atomics"`, `"=bulk-memory"`).
+    pub fn formatted(&self) -> String {
+        format!("{}{}", self.prefix.as_prefix_char(), self.name)
+    }
+}
+
+impl fmt::Display for TargetFeature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.prefix.as_prefix_char(), self.name)
+    }
+}
+
 /// High-level ABI profile classification for a Core Wasm module (Issue #7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -575,6 +643,10 @@ pub struct CoreModuleInfo {
     pub imports: Vec<CoreImport>,
     pub exports: Vec<CoreExport>,
     pub producers: Vec<ProducersField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_target_features: Vec<TargetFeature>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observed_features: Vec<String>,
     pub abi_profiles: Vec<AbiProfile>,
     pub abi_evidence: Vec<AbiEvidence>,
     pub execution_models: Vec<ExecutionModel>,
@@ -1011,6 +1083,8 @@ pub struct ComponentNode {
     pub logical_wit_relations: Vec<LogicalWitRelation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub producers: Vec<ProducersField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_target_features: Vec<TargetFeature>,
 }
 
 /// Origin of a Core Wasm linear memory (Issue #15).

@@ -1,6 +1,7 @@
 pub mod canonical;
 pub mod core_section;
 pub mod error;
+pub mod features;
 pub mod lowlevel;
 pub mod model;
 pub mod parser;
@@ -25,8 +26,9 @@ pub use model::{
     LowLevelSymbolCategory, MemoryEntry, MemoryOrigin, MemoryProfile, MemorySignature, ModuleRole,
     ModuleRoleInfo, ModuleWitInterface, ProducerEntry, ProducersField, ReportSummary, RoleEvidence,
     SCHEMA_VERSION, SectionInfo, StackAllocatorProfile, StringEncoding, SymbolDirection,
-    TableSignature, TagSignature, WiringEdge, WiringGraph, WiringSource, WitDirection,
-    WitInterfaceId, WitInterfaceInfo, WitItem, WitItemKind, WitModuleMapping,
+    TableSignature, TagSignature, TargetFeature, TargetFeaturePrefix, WiringEdge, WiringGraph,
+    WiringSource, WitDirection, WitInterfaceId, WitInterfaceInfo, WitItem, WitItemKind,
+    WitModuleMapping,
 };
 
 /// Analyzes an in-memory WebAssembly Core module or Component binary.
