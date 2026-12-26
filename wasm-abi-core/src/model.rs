@@ -582,6 +582,8 @@ pub struct CoreModuleInfo {
     pub canonical_ops: Vec<CanonicalOpInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<ModuleRoleInfo>,
+    #[serde(default)]
+    pub low_level_abi: LowLevelAbiProfile,
 }
 
 /// Kind of item imported or exported at the Component boundary.
@@ -1009,4 +1011,175 @@ pub struct ComponentNode {
     pub logical_wit_relations: Vec<LogicalWitRelation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub producers: Vec<ProducersField>,
+}
+
+/// Origin of a Core Wasm linear memory (Issue #15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryOrigin {
+    Imported,
+    Defined,
+}
+
+impl MemoryOrigin {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Imported => "imported",
+            Self::Defined => "defined",
+        }
+    }
+}
+
+impl fmt::Display for MemoryOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Detailed entry for a single linear memory in a Core Wasm module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryEntry {
+    pub index: u32,
+    pub origin: MemoryOrigin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import_module: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import_name: Option<String>,
+    #[serde(default)]
+    pub exported_names: Vec<String>,
+    pub signature: MemorySignature,
+}
+
+/// Structured linear memory profile for a Core Wasm module (Issue #15).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryProfile {
+    pub count: usize,
+    pub memories: Vec<MemoryEntry>,
+    pub has_memory32: bool,
+    pub has_memory64: bool,
+    pub has_shared_memory: bool,
+    pub has_multi_memory: bool,
+}
+
+/// Category of a recognized low-level ABI symbol (Issue #15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LowLevelSymbolCategory {
+    Stack,
+    Allocator,
+    IndirectTable,
+    Tls,
+}
+
+impl LowLevelSymbolCategory {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Stack => "stack",
+            Self::Allocator => "allocator",
+            Self::IndirectTable => "indirect-table",
+            Self::Tls => "tls",
+        }
+    }
+}
+
+impl fmt::Display for LowLevelSymbolCategory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Direction of a Core Wasm low-level symbol (import vs export).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SymbolDirection {
+    Import,
+    Export,
+}
+
+impl SymbolDirection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Import => "import",
+            Self::Export => "export",
+        }
+    }
+}
+
+impl fmt::Display for SymbolDirection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Recognized low-level stack, TLS, allocator, or indirect table symbol.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LowLevelSymbol {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    pub direction: SymbolDirection,
+    pub kind: EntityKind,
+    pub category: LowLevelSymbolCategory,
+    pub signature_display: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<EntitySignature>,
+}
+
+/// Stack, TLS, allocator, and indirect function table conventions for a Core Wasm module (Issue #15).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackAllocatorProfile {
+    pub symbols: Vec<LowLevelSymbol>,
+}
+
+impl StackAllocatorProfile {
+    /// Returns all recognized symbol names in deterministic discovery order (deduplicated).
+    pub fn all_symbol_names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        for sym in &self.symbols {
+            if !names.contains(&sym.name.as_str()) {
+                names.push(sym.name.as_str());
+            }
+        }
+        names
+    }
+
+    /// Returns recognized symbols matching the given category.
+    pub fn symbols_by_category(&self, category: LowLevelSymbolCategory) -> Vec<&LowLevelSymbol> {
+        self.symbols
+            .iter()
+            .filter(|s| s.category == category)
+            .collect()
+    }
+}
+
+/// Execution lifecycle and entry-point profile for a Core Wasm module (Issue #15).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LifecycleProfile {
+    pub execution_models: Vec<ExecutionModel>,
+    pub has_start_section: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_function: Option<u32>,
+    pub has_command_entry: bool,
+    pub has_reactor_init: bool,
+    pub has_ctors: bool,
+    pub has_dtors: bool,
+    pub has_thread_start: bool,
+    pub has_indirect_function_table: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indirect_table: Option<TableSignature>,
+}
+
+/// Structured low-level binary ABI profile for a Core Wasm module (Issue #15).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LowLevelAbiProfile {
+    pub memory: MemoryProfile,
+    pub stack_allocator: StackAllocatorProfile,
+    pub lifecycle: LifecycleProfile,
+}
+
+impl LowLevelAbiProfile {
+    /// Returns all recognized stack, TLS, allocator, and indirect-table symbol names.
+    pub fn all_symbol_names(&self) -> Vec<&str> {
+        self.stack_allocator.all_symbol_names()
+    }
 }
