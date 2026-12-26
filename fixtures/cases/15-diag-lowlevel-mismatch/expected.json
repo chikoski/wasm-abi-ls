@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "id": "15-diag-lowlevel-mismatch",
+  "phase": [3],
+  "issues": [16],
+  "description": "非sharedメモリとsharedメモリの混在、およびtarget_features宣言と実命令の衝突を含むComponentです。",
+  "build": {
+    "kind": "wat-component",
+    "source": "component.wat",
+    "output": "component.wasm",
+    "module_patches": [
+      {
+        "core_module_index": 1,
+        "target_features": [
+          { "prefix": "-", "name": "simd128" },
+          { "prefix": "+", "name": "atomics" }
+        ]
+      }
+    ]
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count": 2,
+    "has_shared_memory": true,
+    "diagnostics_include": [
+      { "code": "MEM002", "severity": "warning" },
+      { "code": "FEAT001", "severity": "error" }
+    ]
+  }
+}

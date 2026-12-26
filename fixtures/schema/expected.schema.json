@@ -1,0 +1,273 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/chikoski/wasm-abi-ls/fixtures/schema/expected.schema.json",
+  "title": "wasm-abi-ls Fixture Expectation Specification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "phase",
+    "issues",
+    "description",
+    "build",
+    "valid_wasm",
+    "expect"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9]{2}-[a-z0-9-]+$"
+    },
+    "phase": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "integer",
+        "enum": [1, 2, 3]
+      }
+    },
+    "issues": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "output"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "wat-core",
+            "wat-component",
+            "rust-core",
+            "rust-component",
+            "wac-plug",
+            "raw-bytes",
+            "truncated-component"
+          ]
+        },
+        "source": { "type": "string" },
+        "output": { "type": "string" },
+        "target": { "type": "string" },
+        "rustflags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "plug": { "type": "string" },
+        "socket": { "type": "string" },
+        "strip_all": { "type": "boolean" },
+        "producers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["field", "name", "version"],
+            "properties": {
+              "field": { "type": "string" },
+              "name": { "type": "string" },
+              "version": { "type": "string" }
+            }
+          }
+        },
+        "target_features": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["prefix", "name"],
+            "properties": {
+              "prefix": { "type": "string", "enum": ["+", "-", "="] },
+              "name": { "type": "string" }
+            }
+          }
+        },
+        "module_patches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["core_module_index"],
+            "properties": {
+              "core_module_index": { "type": "integer", "minimum": 0 },
+              "producers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["field", "name", "version"],
+                  "properties": {
+                    "field": { "type": "string" },
+                    "name": { "type": "string" },
+                    "version": { "type": "string" }
+                  }
+                }
+              },
+              "target_features": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["prefix", "name"],
+                  "properties": {
+                    "prefix": { "type": "string", "enum": ["+", "-", "="] },
+                    "name": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "truncate_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "valid_wasm": {
+      "type": "boolean"
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input_kind"],
+      "properties": {
+        "input_kind": {
+          "type": "string",
+          "enum": ["core-module", "component", "invalid"]
+        },
+        "parse_error": {
+          "type": "string",
+          "enum": ["invalid_magic", "unexpected_eof", "malformed"]
+        },
+        "core_module_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "core_module_count_min": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "nested_component_count_min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "abi_profiles_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "abi_evidence_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "entity_kinds_include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["func", "table", "memory", "global", "tag"]
+          }
+        },
+        "has_rec_group": { "type": "boolean" },
+        "has_name_section": { "type": "boolean" },
+        "module_name": { "type": "string" },
+        "function_names_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "imports_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "exports_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "wit_interfaces_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "canonical_ops_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "string_encodings_include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["utf8", "utf16", "compact-utf16"]
+          }
+        },
+        "module_roles_include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["user", "adapter", "shim", "resource-helper"]
+          }
+        },
+        "has_multi_instantiation": { "type": "boolean" },
+        "has_shared_memory": { "type": "boolean" },
+        "has_memory64": { "type": "boolean" },
+        "has_multi_memory": { "type": "boolean" },
+        "execution_models_include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["command", "reactor", "start-section", "library"]
+          }
+        },
+        "stack_symbols_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "producers_present": { "type": "boolean" },
+        "producers_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "declared_target_features_empty": { "type": "boolean" },
+        "declared_target_features_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "observed_features_include": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "diagnostics_include": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["code", "severity"],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "ABI001",
+                  "ABI002",
+                  "ABI003",
+                  "WASI001",
+                  "MEM001",
+                  "MEM002",
+                  "FEAT001",
+                  "ADAPT001",
+                  "ADAPT002"
+                ]
+              },
+              "severity": {
+                "type": "string",
+                "enum": ["error", "warning", "info"]
+              }
+            }
+          }
+        },
+        "diagnostics_none": { "type": "boolean" },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

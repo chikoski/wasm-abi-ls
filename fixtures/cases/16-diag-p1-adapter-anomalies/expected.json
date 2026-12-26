@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "id": "16-diag-p1-adapter-anomalies",
+  "phase": [3],
+  "issues": [16],
+  "description": "未アダプトのwasi_snapshot_preview1境界漏出と、未使用かつ重複したPreview 1アダプタを含むComponentです。",
+  "build": {
+    "kind": "wat-component",
+    "source": "component.wat",
+    "output": "component.wasm",
+    "module_patches": [
+      {
+        "core_module_index": 1,
+        "producers": [
+          { "field": "processed-by", "name": "wit-component:adapter", "version": "0.1.0" }
+        ]
+      },
+      {
+        "core_module_index": 2,
+        "producers": [
+          { "field": "processed-by", "name": "wit-component:adapter", "version": "0.1.0" }
+        ]
+      }
+    ]
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count": 3,
+    "diagnostics_include": [
+      { "code": "ADAPT001", "severity": "warning" },
+      { "code": "ADAPT002", "severity": "warning" }
+    ],
+    "notes": "Component Modelはextern名にアンダースコアを許容しないため、バイナリ妥当性を保つ目的で境界import名はkebab-caseのwasi-snapshot-preview1とfd-writeを使用しています。"
+  }
+}

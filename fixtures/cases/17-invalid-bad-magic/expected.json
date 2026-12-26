@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "id": "17-invalid-bad-magic",
+  "phase": [1],
+  "issues": [5, 8],
+  "description": "Wasmマジックナンバーを持たない不正バイト列です。",
+  "build": {
+    "kind": "raw-bytes",
+    "source": "input.txt",
+    "output": "invalid.wasm"
+  },
+  "valid_wasm": false,
+  "expect": {
+    "input_kind": "invalid",
+    "parse_error": "invalid_magic"
+  }
+}

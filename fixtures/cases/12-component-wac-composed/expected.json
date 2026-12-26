@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "id": "12-component-wac-composed",
+  "phase": [2, 3],
+  "issues": [9, 11, 12, 18],
+  "description": "wac plugでplugコンポーネントとsocketコンポーネントを合成したComponentです。",
+  "build": {
+    "kind": "wac-plug",
+    "plug": "plug.wat",
+    "socket": "socket.wat",
+    "output": "component.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count": 2,
+    "nested_component_count_min": 2,
+    "wit_interfaces_include": ["acme:app/run@0.1.0"],
+    "canonical_ops_include": ["lift", "lower"],
+    "module_roles_include": ["user"],
+    "exports_include": ["acme:app/run@0.1.0"],
+    "diagnostics_none": true,
+    "notes": "wac plugの出力は2つのネストComponent配下にそれぞれmathとappのCoreモジュールを保持し、acme:math/ops@0.1.0を内部接続で閉じます。"
+  }
+}

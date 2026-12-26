@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "id": "13-diag-cabi-contract",
+  "phase": [3],
+  "issues": [16],
+  "description": "不正シグネチャのcabi_realloc、文字列エンコーディング混在、孤立cabi_postを含むComponentです。",
+  "build": {
+    "kind": "wat-component",
+    "source": "component.wat",
+    "output": "component.wasm"
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "component",
+    "core_module_count": 2,
+    "string_encodings_include": ["utf8", "utf16"],
+    "diagnostics_include": [
+      { "code": "ABI001", "severity": "error" },
+      { "code": "ABI002", "severity": "warning" },
+      { "code": "ABI003", "severity": "warning" }
+    ]
+  }
+}

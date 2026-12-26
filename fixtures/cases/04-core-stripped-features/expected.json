@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "id": "04-core-stripped-features",
+  "phase": [3],
+  "issues": [14],
+  "description": "SIMDおよびbulk-memory命令を含むが、全カスタムセクションをstripしたCore Wasmです。",
+  "build": {
+    "kind": "wat-core",
+    "source": "module.wat",
+    "output": "module.wasm",
+    "strip_all": true
+  },
+  "valid_wasm": true,
+  "expect": {
+    "input_kind": "core-module",
+    "core_module_count": 1,
+    "has_name_section": false,
+    "producers_present": false,
+    "declared_target_features_empty": true,
+    "observed_features_include": ["simd128", "bulk-memory"]
+  }
+}
